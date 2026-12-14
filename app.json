@@ -11,6 +11,12 @@
     "ios": {
       "bundleIdentifier": "com.finances.tracker",
       "supportsTablet": false
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "4aa40ffd-1ba1-4b70-8828-b6e1d6737b9a"
+      }
+    },
+    "owner": "beefy-py"
   }
 }
