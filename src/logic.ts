@@ -1,0 +1,97 @@
+import { Currency, Entry } from './constants';
+
+export function pad(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+/** Local date as YYYY-MM-DD. */
+export function toISODate(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function shiftDate(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(y, m - 1, d + days);
+  return toISODate(date);
+}
+
+export function parseAmount(text: string): number | null {
+  const cleaned = text.trim().replace(/\s/g, '').replace(',', '.');
+  if (!/^\d*\.?\d+$|^\d+\.$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  if (!isFinite(n) || n <= 0) return null;
+  return Math.round(n * 100) / 100;
+}
+
+export function newId(now: Date = new Date()): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${now.getTime().toString(36)}-${rand}`;
+}
+
+export function money(n: number): string {
+  const [i, f] = n.toFixed(2).split('.');
+  return `${i.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${f}`;
+}
+
+/** Sum of Expense entries per currency for entries whose date starts with the prefix. */
+export function expenseTotals(
+  entries: Entry[],
+  datePrefix: string,
+): Record<Currency, number> {
+  const totals: Record<Currency, number> = { SRD: 0, USD: 0 };
+  for (const e of entries) {
+    if (e.type === 'Expense' && e.date.startsWith(datePrefix)) {
+      totals[e.currency] += e.amount;
+    }
+  }
+  return totals;
+}
+
+/** Latest entry with the same text (case-insensitive), used to prefill the form. */
+export function lastMatch(entries: Entry[], what: string): Entry | undefined {
+  const key = what.trim().toLowerCase();
+  if (!key) return undefined;
+  let best: Entry | undefined;
+  for (const e of entries) {
+    if (e.what.trim().toLowerCase() === key) {
+      if (!best || e.createdAt > best.createdAt) best = e;
+    }
+  }
+  return best;
+}
+
+/** Most recent distinct descriptions, newest first. */
+export function recentWhats(entries: Entry[], max: number): string[] {
+  const sorted = [...entries].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const e of sorted) {
+    const k = e.what.trim().toLowerCase();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(e.what.trim());
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function csvCell(v: string | number): string {
+  const s = String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function toCsv(entries: Entry[]): string {
+  const head = 'id,date,what,amount,currency,paid_from,category,type,note,created_at';
+  const rows = entries.map((e) =>
+    [e.id, e.date, e.what, e.amount, e.currency, e.paidFrom, e.category, e.type, e.note, e.createdAt]
+      .map(csvCell)
+      .join(','),
+  );
+  return [head, ...rows].join('\n');
+}
+
+/** Marks entries as synced when the server says it has them. */
+export function applySaved(entries: Entry[], savedIds: string[]): Entry[] {
+  const set = new Set(savedIds);
+  return entries.map((e) => (set.has(e.id) ? { ...e, synced: true } : e));
+}

@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Kenny Money",
+    "slug": "kenny-money",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "android": { "package": "com.kenny.money" },
+    "ios": { "bundleIdentifier": "com.kenny.money", "supportsTablet": false }
+  }
+}

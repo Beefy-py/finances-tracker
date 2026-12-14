@@ -1,0 +1,5 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": { "strict": true },
+  "exclude": ["src/logic.test.ts", "node_modules"]
+}
