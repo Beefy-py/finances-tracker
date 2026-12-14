@@ -1,11 +1,16 @@
 {
   "expo": {
-    "name": "Kenny Money",
-    "slug": "kenny-money",
+    "name": "Finances Tracker",
+    "slug": "finances-tracker",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "android": { "package": "com.kenny.money" },
-    "ios": { "bundleIdentifier": "com.kenny.money", "supportsTablet": false }
+    "android": {
+      "package": "com.finances.tracker"
+    },
+    "ios": {
+      "bundleIdentifier": "com.finances.tracker",
+      "supportsTablet": false
+    }
   }
 }
