@@ -51,20 +51,13 @@ import {
 import { loadEntries, loadSettings, saveEntries, saveSettings } from './src/storage';
 import { sendEntries, testConnection } from './src/sync';
 import StatsScreen from './src/StatsScreen';
-import { makeTheme, lift } from './src/theme';
-import { Button, Card, Chip, Hero, HeroPill, Label, Segmented } from './src/ui';
+import { makeTheme } from './src/theme';
+import { Button, Caption, Chip, Divider, PickerRow, ProgressLine, Segmented, Skeleton, StatusDot } from './src/ui';
 
 type Tab = 'add' | 'recent' | 'stats' | 'settings';
 
 // Types that bring money in get a "+" in the list; the rest a "-".
 const MONEY_IN = new Set(['Income', 'Repaid to me', 'Borrowed']);
-
-function greeting(d: Date): string {
-  const h = d.getHours();
-  if (h < 12) return 'Good morning';
-  if (h < 18) return 'Good afternoon';
-  return 'Good evening';
-}
 
 function dateWord(iso: string, today: string): string {
   if (iso === today) return 'Today';
@@ -93,12 +86,13 @@ export default function App() {
   const [type, setType] = useState<string>('Expense');
   const [note, setNote] = useState('');
   const [date, setDate] = useState(toISODate(new Date()));
-  const [showMore, setShowMore] = useState(false);
+  const [openRow, setOpenRow] = useState<'' | 'paid' | 'category' | 'date' | 'type'>('');
 
   // settings form
   const [urlText, setUrlText] = useState('');
   const [tokenText, setTokenText] = useState('');
   const [testMsg, setTestMsg] = useState('');
+  const [testBusy, setTestBusy] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
   const [updateBusy, setUpdateBusy] = useState(false);
 
@@ -217,7 +211,7 @@ export default function App() {
     setCategory('');
     setType('Expense');
     setNote('');
-    setShowMore(false);
+    setOpenRow('');
     setToast(`Saved: ${entry.what}, ${money(entry.amount)} ${entry.currency}`);
     syncNow();
   }
@@ -245,8 +239,10 @@ export default function App() {
 
   async function runTest() {
     const s = { ...settingsRef.current, url: urlText.trim(), token: tokenText.trim() };
-    setTestMsg('Testing...');
+    setTestBusy(true);
+    setTestMsg('');
     const r = await testConnection(s);
+    setTestBusy(false);
     setTestMsg(r.message);
   }
 
@@ -256,14 +252,14 @@ export default function App() {
       return;
     }
     setUpdateBusy(true);
-    setUpdateMsg('Checking...');
+    setUpdateMsg('Looking for a new version');
     try {
       const check = await Updates.checkForUpdateAsync();
       if (!check.isAvailable) {
         setUpdateMsg('You have the latest version.');
         return;
       }
-      setUpdateMsg('Downloading update...');
+      setUpdateMsg('Downloading the new version');
       await Updates.fetchUpdateAsync();
       setUpdateMsg('Update downloaded.');
       Alert.alert('Update ready', 'Restart the app now to use the new version? Your entries are kept.', [
@@ -295,31 +291,53 @@ export default function App() {
     return (
       <SafeAreaView style={[styles.fill, { backgroundColor: t.bg }]}>
         <StatusBar style={dark ? 'light' : 'dark'} />
+        <View style={[styles.header, { justifyContent: 'flex-start' }]}>
+          <Skeleton t={t} width={90} height={22} />
+        </View>
+        <View style={styles.pad}>
+          <Skeleton t={t} width={120} height={12} style={{ marginTop: 8 }} />
+          <Skeleton t={t} width={200} height={30} style={{ marginTop: 10 }} />
+          <Skeleton t={t} width="60%" height={56} style={{ marginTop: 40 }} radius={12} />
+          <Skeleton t={t} height={44} style={{ marginTop: 28 }} radius={12} />
+          <Skeleton t={t} height={18} style={{ marginTop: 28 }} />
+          <Skeleton t={t} height={18} style={{ marginTop: 22 }} />
+        </View>
       </SafeAreaView>
     );
   }
 
   const statusText = syncing
-    ? 'Syncing...'
+    ? 'Syncing'
     : pending === 0
       ? settings.url
-        ? 'All synced'
-        : 'Saved on phone'
+        ? 'Synced'
+        : 'On phone'
       : `${pending} waiting`;
-  const statusColor = pending === 0 && !syncing ? t.good : t.warn;
-  const inputStyle = [styles.input, { color: t.text, backgroundColor: t.raised, borderColor: t.line }];
+  const statusColor = syncing ? t.accent : pending === 0 ? t.good : t.warn;
+
+  // Recent: newest day first, grouped under a heading per day.
+  const recent = [...entries]
+    .sort((x, y) => (x.date === y.date ? (x.createdAt < y.createdAt ? 1 : -1) : x.date < y.date ? 1 : -1))
+    .slice(0, 80);
+  const days: { day: string; list: Entry[] }[] = [];
+  for (const e of recent) {
+    const last = days[days.length - 1];
+    if (last && last.day === e.date) last.list.push(e);
+    else days.push({ day: e.date, list: [e] });
+  }
+
+  const saveLabel = toast ? toast : canSave ? 'Save' : amount === null ? 'Enter an amount' : 'Say what it was';
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: t.bg }]}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <View style={styles.header}>
-        <View>
-          <Text style={{ color: t.sub, fontSize: 14 }}>{greeting(new Date())}</Text>
-          <Text style={[styles.title, { color: t.text }]}>Money</Text>
-        </View>
-        <Pressable onPress={syncNow} style={[styles.statusPill, { backgroundColor: t.card }, lift(t)]}>
-          <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-          <Text style={{ color: t.text, fontWeight: '700', fontSize: 13 }}>{statusText}</Text>
+        <Text style={[styles.title, { color: t.text }]}>
+          {tab === 'add' ? 'Money' : tab === 'recent' ? 'Recent' : tab === 'stats' ? 'Stats' : 'Settings'}
+        </Text>
+        <Pressable onPress={syncNow} hitSlop={10} style={styles.status}>
+          <StatusDot color={statusColor} busy={syncing} />
+          <Text style={{ color: t.sub, fontSize: 13 }}>{statusText}</Text>
         </Pressable>
       </View>
       {syncError && pending > 0 ? (
@@ -330,179 +348,232 @@ export default function App() {
 
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {tab === 'add' && (
-          <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
-            <Hero t={t}>
-              <Text style={styles.heroLabel}>Spent this month</Text>
-              <Text style={styles.heroAmount} numberOfLines={1} adjustsFontSizeToFit>
-                SRD {money(monthTotals.SRD)}
-              </Text>
-              <View style={styles.heroPills}>
-                <HeroPill>Today SRD {money(todayTotals.SRD)}</HeroPill>
-                {monthTotals.USD > 0 ? <HeroPill>USD {money(monthTotals.USD)} this month</HeroPill> : null}
-                {todayTotals.USD > 0 ? <HeroPill>Today USD {money(todayTotals.USD)}</HeroPill> : null}
+          <>
+            <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
+              <View style={styles.summary}>
+                <View style={{ flex: 1 }}>
+                  <Caption text="This month" t={t} />
+                  <Text style={[styles.summaryNum, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                    {money(monthTotals.SRD)}
+                    <Text style={{ color: t.sub, fontSize: 14 }}> SRD</Text>
+                  </Text>
+                  {monthTotals.USD > 0 ? <Caption text={`+ ${money(monthTotals.USD)} USD`} t={t} /> : null}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Caption text="Today" t={t} />
+                  <Text style={[styles.summaryNum, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                    {money(todayTotals.SRD)}
+                    <Text style={{ color: t.sub, fontSize: 14 }}> SRD</Text>
+                  </Text>
+                  {todayTotals.USD > 0 ? <Caption text={`+ ${money(todayTotals.USD)} USD`} t={t} /> : null}
+                </View>
               </View>
-            </Hero>
+              <Divider t={t} />
 
-            <Card t={t}>
-              <View style={styles.rowBetween}>
-                <Text style={{ color: t.sub, fontSize: 13, fontWeight: '600' }}>Amount</Text>
-                <Segmented options={CURRENCIES} value={currency} onChange={setCurrency} t={t} style={{ width: 132 }} />
+              <View style={[styles.rowBetween, { marginTop: 26 }]}>
+                <Caption text="Amount" t={t} />
+                <Segmented options={CURRENCIES} value={currency} onChange={setCurrency} t={t} style={{ width: 124 }} />
               </View>
               <TextInput
                 value={amountText}
                 onChangeText={setAmountText}
                 placeholder="0.00"
-                placeholderTextColor={t.sub}
+                placeholderTextColor={t.faint}
                 keyboardType="decimal-pad"
                 style={[styles.amount, { color: t.text }]}
               />
 
-              <Label text="What" t={t} />
               <TextInput
                 value={what}
                 onChangeText={setWhat}
-                placeholder="Bread, fuel, Telesur..."
-                placeholderTextColor={t.sub}
-                style={inputStyle}
+                placeholder="What was it? Bread, fuel, Telesur..."
+                placeholderTextColor={t.faint}
+                style={[styles.whatInput, { color: t.text, borderBottomColor: t.line }]}
               />
               {suggestions.length > 0 && (
-                <View style={[styles.wrap, { marginTop: 10 }]}>
+                <View style={[styles.wrap, { marginTop: 12 }]}>
                   {suggestions.map((s) => (
                     <Chip key={s} label={s} selected={false} onPress={() => pickSuggestion(s)} t={t} />
                   ))}
                 </View>
               )}
 
-              <Label text="Paid from" t={t} />
-              <View style={styles.wrap}>
-                {SOURCES.map((s) => (
-                  <Chip key={s} label={s} selected={paidFrom === s} onPress={() => setPaidFrom(s)} t={t} />
-                ))}
-              </View>
-
-              <Label text="Category (optional)" t={t} />
-              <View style={styles.wrap}>
-                {CATEGORIES.map((c) => (
-                  <Chip
-                    key={c}
-                    label={c}
-                    selected={category === c}
-                    onPress={() => setCategory(category === c ? '' : c)}
-                    t={t}
-                  />
-                ))}
-              </View>
-
-              <Pressable
-                onPress={() => setShowMore(!showMore)}
-                style={[styles.moreBtn, { backgroundColor: t.raised, borderColor: t.line }]}
-              >
-                <Text style={{ color: t.text, fontWeight: '600', flexShrink: 1 }}>
-                  {dateWord(date, today)}
-                  {type !== 'Expense' ? ` · ${type}` : ''}
-                  {note ? ' · note' : ''}
-                </Text>
-                <Text style={{ color: t.accentInk, fontWeight: '700' }}>{showMore ? 'Hide' : 'Date, type, note'}</Text>
-              </Pressable>
-
-              {showMore && (
-                <View>
-                  <Label text="Date" t={t} />
+              <View style={{ marginTop: 18 }}>
+                <PickerRow
+                  label="Paid from"
+                  value={paidFrom}
+                  open={openRow === 'paid'}
+                  onToggle={() => setOpenRow(openRow === 'paid' ? '' : 'paid')}
+                  t={t}
+                >
+                  <View style={styles.wrap}>
+                    {SOURCES.map((x) => (
+                      <Chip
+                        key={x}
+                        label={x}
+                        selected={paidFrom === x}
+                        onPress={() => {
+                          setPaidFrom(x);
+                          setOpenRow('');
+                        }}
+                        t={t}
+                      />
+                    ))}
+                  </View>
+                </PickerRow>
+                <PickerRow
+                  label="Category"
+                  value={category || 'None'}
+                  open={openRow === 'category'}
+                  onToggle={() => setOpenRow(openRow === 'category' ? '' : 'category')}
+                  t={t}
+                >
+                  <View style={styles.wrap}>
+                    {CATEGORIES.map((c) => (
+                      <Chip
+                        key={c}
+                        label={c}
+                        selected={category === c}
+                        onPress={() => {
+                          setCategory(category === c ? '' : c);
+                          setOpenRow('');
+                        }}
+                        t={t}
+                      />
+                    ))}
+                  </View>
+                </PickerRow>
+                <PickerRow
+                  label="Date"
+                  value={date === today || date === shiftDate(today, -1) ? dateWord(date, today) : date}
+                  open={openRow === 'date'}
+                  onToggle={() => setOpenRow(openRow === 'date' ? '' : 'date')}
+                  t={t}
+                >
                   <View style={styles.dateRow}>
-                    <Pressable onPress={() => setDate(shiftDate(date, -1))} style={[styles.dateBtn, { backgroundColor: t.chip }]}>
+                    <Pressable onPress={() => setDate(shiftDate(date, -1))} style={[styles.dateBtn, { backgroundColor: t.surface }]}>
                       <Text style={[styles.dateArrow, { color: t.text }]}>{'<'}</Text>
                     </Pressable>
                     <Text style={[styles.dateText, { color: t.text }]}>{dateWord(date, today)}</Text>
                     <Pressable
                       disabled={date >= today}
                       onPress={() => setDate(shiftDate(date, 1))}
-                      style={[styles.dateBtn, { backgroundColor: t.chip, opacity: date >= today ? 0.35 : 1 }]}
+                      style={[styles.dateBtn, { backgroundColor: t.surface, opacity: date >= today ? 0.3 : 1 }]}
                     >
                       <Text style={[styles.dateArrow, { color: t.text }]}>{'>'}</Text>
                     </Pressable>
                   </View>
-                  {date !== today && <Text style={{ color: t.sub, textAlign: 'center', marginTop: 4 }}>{date}</Text>}
-
-                  <Label text="Type" t={t} />
+                </PickerRow>
+                <PickerRow
+                  label="Type"
+                  value={type}
+                  open={openRow === 'type'}
+                  onToggle={() => setOpenRow(openRow === 'type' ? '' : 'type')}
+                  t={t}
+                >
                   <View style={styles.wrap}>
                     {TYPES.map((x) => (
-                      <Chip key={x} label={x} selected={type === x} onPress={() => setType(x)} t={t} />
+                      <Chip
+                        key={x}
+                        label={x}
+                        selected={type === x}
+                        onPress={() => {
+                          setType(x);
+                          setOpenRow('');
+                        }}
+                        t={t}
+                      />
                     ))}
                   </View>
-
-                  <Label text="Note" t={t} />
-                  <TextInput
-                    value={note}
-                    onChangeText={setNote}
-                    placeholder="Optional"
-                    placeholderTextColor={t.sub}
-                    style={inputStyle}
-                  />
-                </View>
-              )}
-            </Card>
-
-            <Pressable
-              disabled={!canSave}
-              onPress={save}
-              style={({ pressed }) => [
-                styles.saveBtn,
-                { backgroundColor: t.accent, opacity: !canSave ? 0.35 : pressed ? 0.85 : 1 },
-                canSave && lift(t, 2),
-              ]}
-            >
-              <Text style={{ color: t.onAccent, fontSize: 19, fontWeight: '800' }}>Save</Text>
-            </Pressable>
-            {toast ? (
-              <View style={[styles.toast, { backgroundColor: t.accentSoft }]}>
-                <Text style={{ color: t.accentInk, fontWeight: '700', textAlign: 'center' }}>{toast}</Text>
+                </PickerRow>
+                <TextInput
+                  value={note}
+                  onChangeText={setNote}
+                  placeholder="Add a note"
+                  placeholderTextColor={t.faint}
+                  style={[styles.noteInput, { color: t.text }]}
+                />
               </View>
-            ) : null}
-          </ScrollView>
+            </ScrollView>
+
+            {/* Save stays at the bottom, under the thumb. */}
+            <View style={[styles.footer, { backgroundColor: t.bg }]}>
+              <Pressable
+                disabled={!canSave || !!toast}
+                onPress={save}
+                style={({ pressed }) => [
+                  styles.saveBtn,
+                  {
+                    backgroundColor: toast ? t.accentSoft : canSave ? t.accent : t.surface,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: toast ? t.accentInk : canSave ? t.onAccent : t.sub,
+                    fontSize: toast ? 15 : 17,
+                    fontWeight: '600',
+                  }}
+                >
+                  {toast ? `✓  ${saveLabel}` : saveLabel}
+                </Text>
+              </Pressable>
+            </View>
+          </>
         )}
 
         {tab === 'recent' && (
           <ScrollView contentContainerStyle={styles.pad}>
-            <Text style={[styles.sectionTitle, { color: t.text }]}>Recent entries</Text>
-            {entries.length === 0 && <Text style={{ color: t.sub }}>No entries yet.</Text>}
-            {entries.slice(0, 80).map((e) => {
-              const into = MONEY_IN.has(e.type);
-              return (
-                <View key={e.id} style={[styles.txRow, { backgroundColor: t.card, borderColor: t.dark ? t.line : t.card }, lift(t)]}>
-                  <View style={[styles.avatar, { backgroundColor: into ? t.accentSoft : t.chip }]}>
-                    <Text style={{ color: into ? t.accentInk : t.text, fontWeight: '800', fontSize: 17 }}>
-                      {e.what.trim().charAt(0).toUpperCase() || '?'}
-                    </Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.rowBetween}>
-                      <Text style={{ color: t.text, fontSize: 16, fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>
-                        {e.what}
-                      </Text>
-                      <Text style={{ color: into ? t.good : t.text, fontSize: 16, fontWeight: '800' }}>
-                        {into ? '+' : '-'}
-                        {money(e.amount)} {e.currency}
-                      </Text>
-                    </View>
-                    <Text style={{ color: t.sub, marginTop: 2, fontSize: 13 }}>
-                      {dateWord(e.date, today)} · {e.paidFrom}
-                      {e.category ? ` · ${e.category}` : ''}
-                      {e.type !== 'Expense' ? ` · ${e.type}` : ''}
-                    </Text>
-                    {e.note ? <Text style={{ color: t.sub, fontSize: 13 }}>{e.note}</Text> : null}
-                    <View style={[styles.rowBetween, { marginTop: 8 }]}>
-                      <View style={styles.row}>
-                        <View style={[styles.statusDot, { backgroundColor: e.synced ? t.good : t.warn }]} />
-                        <Text style={{ color: t.sub, fontSize: 13 }}>{e.synced ? 'In Google Sheet' : 'Waiting to sync'}</Text>
+            {entries.length === 0 && (
+              <View style={styles.empty}>
+                <Text style={{ color: t.text, fontSize: 17, fontWeight: '600' }}>Nothing here yet</Text>
+                <Caption text="Entries you add show up here." t={t} style={{ marginTop: 6 }} />
+              </View>
+            )}
+            {entries.length > 0 && <Caption text="Hold an entry to delete it." t={t} style={{ color: t.faint }} />}
+            {days.map(({ day, list }) => (
+              <View key={day}>
+                <Text style={[styles.dayHead, { color: t.sub }]}>{dateWord(day, today)}</Text>
+                {list.map((e, n) => {
+                  const into = MONEY_IN.has(e.type);
+                  return (
+                    <Pressable
+                      key={e.id}
+                      onLongPress={() => removeEntry(e)}
+                      style={({ pressed }) => [styles.txRow, { opacity: pressed ? 0.6 : 1 }]}
+                    >
+                      <View style={[styles.avatar, { backgroundColor: into ? t.accentSoft : t.surface }]}>
+                        <Text style={{ color: into ? t.accentInk : t.sub, fontWeight: '600', fontSize: 15 }}>
+                          {e.what.trim().charAt(0).toUpperCase() || '?'}
+                        </Text>
                       </View>
-                      <Pressable onPress={() => removeEntry(e)} hitSlop={10}>
-                        <Text style={{ color: t.bad, fontWeight: '600', fontSize: 13 }}>Delete</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                </View>
-              );
-            })}
+                      <View style={[styles.txBody, n > 0 && { borderTopColor: t.line, borderTopWidth: StyleSheet.hairlineWidth }]}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: t.text, fontSize: 16 }} numberOfLines={1}>
+                            {e.what}
+                          </Text>
+                          <Text style={{ color: t.sub, fontSize: 13, marginTop: 2 }} numberOfLines={1}>
+                            {[e.category || e.paidFrom, e.type !== 'Expense' ? e.type : '', e.note].filter(Boolean).join(' · ')}
+                          </Text>
+                        </View>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={{ color: into ? t.good : t.text, fontSize: 16, fontWeight: '500' }}>
+                            {into ? '+' : '−'}
+                            {money(e.amount)}
+                          </Text>
+                          <View style={[styles.row, { marginTop: 3, gap: 5 }]}>
+                            {!e.synced && <StatusDot color={t.warn} busy={false} />}
+                            <Text style={{ color: t.faint, fontSize: 12 }}>{e.synced ? e.currency : `${e.currency} · waiting`}</Text>
+                          </View>
+                        </View>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
           </ScrollView>
         )}
 
@@ -510,101 +581,90 @@ export default function App() {
 
         {tab === 'settings' && (
           <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
-            <Card t={t}>
-              <Text style={[styles.cardTitle, { color: t.text }]}>Google Sheet sync</Text>
-              <Label text="Web app URL" t={t} />
-              <TextInput
-                value={urlText}
-                onChangeText={setUrlText}
-                placeholder="https://script.google.com/macros/s/.../exec"
-                placeholderTextColor={t.sub}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={inputStyle}
-              />
-              <Label text="Secret word" t={t} />
-              <TextInput
-                value={tokenText}
-                onChangeText={setTokenText}
-                placeholder="The same word as in the script"
-                placeholderTextColor={t.sub}
-                autoCapitalize="none"
-                autoCorrect={false}
-                secureTextEntry
-                style={inputStyle}
-              />
-              <View style={[styles.wrap, { marginTop: 16 }]}>
-                <Button label="Save" kind="primary" onPress={saveConnection} t={t} />
-                <Button label="Test connection" onPress={runTest} t={t} />
-                <Button label="Sync now" onPress={syncNow} t={t} />
-              </View>
-              {testMsg ? <Text style={{ color: t.sub, marginTop: 12 }}>{testMsg}</Text> : null}
-              <View style={[styles.statRow, { backgroundColor: t.raised }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: t.sub, fontSize: 13 }}>Waiting</Text>
-                  <Text style={{ color: pending ? t.warn : t.text, fontSize: 22, fontWeight: '800' }}>{pending}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: t.sub, fontSize: 13 }}>Synced</Text>
-                  <Text style={{ color: t.text, fontSize: 22, fontWeight: '800' }}>{entries.length - pending}</Text>
-                </View>
-              </View>
-            </Card>
+            <Text style={[styles.setHead, { color: t.text }]}>Google Sheet</Text>
+            <Caption text="Web app URL" t={t} style={{ marginTop: 14 }} />
+            <TextInput
+              value={urlText}
+              onChangeText={setUrlText}
+              placeholder="https://script.google.com/macros/s/.../exec"
+              placeholderTextColor={t.faint}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[styles.field, { color: t.text, borderBottomColor: t.line }]}
+            />
+            <Caption text="Secret word" t={t} style={{ marginTop: 18 }} />
+            <TextInput
+              value={tokenText}
+              onChangeText={setTokenText}
+              placeholder="The same word as in the script"
+              placeholderTextColor={t.faint}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              style={[styles.field, { color: t.text, borderBottomColor: t.line }]}
+            />
+            <View style={[styles.wrap, { marginTop: 20 }]}>
+              <Button label="Save" kind="primary" onPress={saveConnection} t={t} />
+              <Button label="Test connection" disabled={testBusy} onPress={runTest} t={t} />
+              <Button label="Sync now" disabled={syncing} onPress={syncNow} t={t} />
+            </View>
+            <ProgressLine t={t} active={testBusy || syncing} style={{ marginTop: 14 }} />
+            {testMsg ? <Caption text={testMsg} t={t} style={{ marginTop: 8 }} /> : null}
+            <Caption
+              text={`${pending} waiting · ${entries.length - pending} synced`}
+              t={t}
+              style={{ marginTop: 8, color: pending ? t.warn : t.sub }}
+            />
 
-            <Card t={t}>
-              <Text style={[styles.cardTitle, { color: t.text }]}>Backup</Text>
-              <Text style={{ color: t.sub, marginTop: 4 }}>
-                Share your entries as text (for example to Claude) if sync is not working.
-              </Text>
-              <View style={[styles.wrap, { marginTop: 14 }]}>
-                <Button label="Share waiting entries" onPress={() => shareEntries(true)} t={t} />
-                <Button label="Share all entries" onPress={() => shareEntries(false)} t={t} />
-              </View>
-            </Card>
+            <Divider t={t} style={{ marginTop: 30 }} />
+            <Text style={[styles.setHead, { color: t.text, marginTop: 30 }]}>Backup</Text>
+            <Caption text="Share your entries as text (for example to Claude) if sync is not working." t={t} style={{ marginTop: 6 }} />
+            <View style={[styles.wrap, { marginTop: 16 }]}>
+              <Button label="Share waiting" onPress={() => shareEntries(true)} t={t} />
+              <Button label="Share all" onPress={() => shareEntries(false)} t={t} />
+            </View>
 
-            <Card t={t}>
-              <Text style={[styles.cardTitle, { color: t.text }]}>App updates</Text>
-              <Text style={{ color: t.sub, marginTop: 4 }}>
-                {Updates?.isEnabled
+            <Divider t={t} style={{ marginTop: 30 }} />
+            <Text style={[styles.setHead, { color: t.text, marginTop: 30 }]}>App updates</Text>
+            <Caption
+              text={
+                Updates?.isEnabled
                   ? `Version ${Updates.runtimeVersion ?? '?'}, ${
                       Updates.isEmbeddedLaunch || !Updates.createdAt
                         ? 'as installed'
                         : `updated ${toISODate(Updates.createdAt)}`
                     }`
-                  : 'Dev build (updates off)'}
-              </Text>
-              <View style={[styles.wrap, { marginTop: 14 }]}>
-                <Button
-                  label={updateBusy ? 'Checking...' : 'Check for updates'}
-                  disabled={updateBusy}
-                  onPress={checkForUpdate}
-                  t={t}
-                />
-              </View>
-              {updateMsg ? <Text style={{ color: t.sub, marginTop: 12 }}>{updateMsg}</Text> : null}
-            </Card>
+                  : 'Dev build (updates off)'
+              }
+              t={t}
+              style={{ marginTop: 6 }}
+            />
+            <View style={[styles.wrap, { marginTop: 16 }]}>
+              <Button label="Check for updates" disabled={updateBusy} onPress={checkForUpdate} t={t} />
+            </View>
+            <ProgressLine t={t} active={updateBusy} style={{ marginTop: 14 }} />
+            {updateMsg ? <Caption text={updateMsg} t={t} style={{ marginTop: 8 }} /> : null}
           </ScrollView>
         )}
       </KeyboardAvoidingView>
 
-      <View style={styles.tabsWrap}>
-        <View style={[styles.tabs, { backgroundColor: t.card, borderColor: t.dark ? t.line : t.card }, lift(t, 2)]}>
-          {(
-            [
-              ['add', 'Add'],
-              ['recent', 'Recent'],
-              ['stats', 'Stats'],
-              ['settings', 'Settings'],
-            ] as [Tab, string][]
-          ).map(([key, label]) => {
-            const on = tab === key;
-            return (
-              <Pressable key={key} onPress={() => setTab(key)} style={[styles.tabBtn, on && { backgroundColor: t.accent }]}>
-                <Text style={{ color: on ? t.onAccent : t.sub, fontWeight: '700', fontSize: 15 }}>{label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      <View style={[styles.tabs, { borderTopColor: t.line, backgroundColor: t.bg }]}>
+        {(
+          [
+            ['add', 'Add'],
+            ['recent', 'Recent'],
+            ['stats', 'Stats'],
+            ['settings', 'Settings'],
+          ] as [Tab, string][]
+        ).map(([key, label]) => {
+          const on = tab === key;
+          return (
+            <Pressable key={key} onPress={() => setTab(key)} style={styles.tabBtn}>
+              <Text style={{ color: on ? t.text : t.faint, fontWeight: on ? '600' : '400', fontSize: 15 }}>{label}</Text>
+              <View style={[styles.tabMark, { backgroundColor: on ? t.accent : 'transparent' }]} />
+            </Pressable>
+          );
+        })}
       </View>
     </SafeAreaView>
   );
@@ -616,46 +676,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: Platform.OS === 'android' ? 38 : 8,
-    paddingBottom: 10,
+    paddingHorizontal: 22,
+    paddingTop: Platform.OS === 'android' ? 40 : 10,
+    paddingBottom: 8,
   },
-  title: { fontSize: 28, fontWeight: '800', letterSpacing: -0.5 },
-  statusPill: { flexDirection: 'row', alignItems: 'center', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 },
-  statusDot: { width: 8, height: 8, borderRadius: 4, marginRight: 7 },
-  errorLine: { paddingHorizontal: 20, fontSize: 12, marginBottom: 6 },
-  pad: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 24 },
-  heroLabel: { color: 'rgba(255,255,255,0.85)', fontSize: 14, fontWeight: '600' },
-  heroAmount: { color: '#ffffff', fontSize: 38, fontWeight: '800', letterSpacing: -1, marginTop: 4 },
-  heroPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  sectionTitle: { fontSize: 20, fontWeight: '800', marginBottom: 12, marginLeft: 4 },
-  cardTitle: { fontSize: 18, fontWeight: '800' },
+  title: { fontSize: 24, fontWeight: '600', letterSpacing: -0.3 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  errorLine: { paddingHorizontal: 22, fontSize: 12, marginBottom: 6 },
+  pad: { paddingHorizontal: 22, paddingTop: 8, paddingBottom: 28 },
+  summary: { flexDirection: 'row', gap: 16, paddingTop: 6, paddingBottom: 20 },
+  summaryNum: { fontSize: 24, fontWeight: '500', letterSpacing: -0.5, marginTop: 4 },
   row: { flexDirection: 'row', alignItems: 'center' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  amount: { fontSize: 46, fontWeight: '800', letterSpacing: -1, paddingVertical: 2, marginTop: 4 },
-  input: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 13, fontSize: 17 },
-  moreBtn: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    marginTop: 18,
-  },
+  amount: { fontSize: 56, fontWeight: '300', letterSpacing: -1.5, paddingVertical: 4, marginTop: 6 },
+  whatInput: { fontSize: 18, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, marginTop: 6 },
+  noteInput: { fontSize: 15, paddingVertical: 16 },
   dateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16 },
-  dateBtn: { width: 52, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  dateArrow: { fontSize: 20, fontWeight: '800' },
-  dateText: { fontSize: 20, fontWeight: '700', minWidth: 140, textAlign: 'center' },
-  saveBtn: { borderRadius: 22, alignItems: 'center', justifyContent: 'center', paddingVertical: 19, marginBottom: 12 },
-  toast: { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 14, marginBottom: 12 },
-  txRow: { flexDirection: 'row', gap: 12, borderRadius: 22, borderWidth: 1, padding: 14, marginBottom: 10 },
-  avatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  statRow: { flexDirection: 'row', borderRadius: 16, padding: 14, marginTop: 16 },
-  tabsWrap: { paddingHorizontal: 14, paddingTop: 6, paddingBottom: 12 },
-  tabs: { flexDirection: 'row', borderRadius: 999, padding: 6, borderWidth: 1 },
-  tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 13, borderRadius: 999 },
+  dateBtn: { width: 48, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  dateArrow: { fontSize: 18, fontWeight: '500' },
+  dateText: { fontSize: 18, fontWeight: '500', minWidth: 130, textAlign: 'center' },
+  footer: { paddingHorizontal: 22, paddingTop: 8, paddingBottom: 8 },
+  saveBtn: { borderRadius: 18, alignItems: 'center', justifyContent: 'center', height: 56, paddingHorizontal: 16 },
+  empty: { alignItems: 'center', paddingTop: 80 },
+  dayHead: { fontSize: 13, fontWeight: '500', marginTop: 24, marginBottom: 4 },
+  txRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  avatar: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  txBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
+  setHead: { fontSize: 17, fontWeight: '600', marginTop: 8 },
+  field: { fontSize: 16, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  tabs: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: 6 },
+  tabBtn: { flex: 1, alignItems: 'center', paddingTop: 14, paddingBottom: 8 },
+  tabMark: { width: 16, height: 3, borderRadius: 2, marginTop: 6 },
 });
