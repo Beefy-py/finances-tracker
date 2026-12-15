@@ -42,3 +42,23 @@ You should see "Connected". Waiting entries now send by themselves.
 Type the amount, type what, tap where it came from (it remembers your last choice), tap Save.
 The category is optional. "More" lets you change the date, the type (Expense, Income, Lent...) and add a note.
 If sync ever fails, Settings > Share waiting entries gives you the entries as text.
+
+## Updating the app
+
+There are two kinds of changes.
+
+**Code-only changes** (screens, text, logic in `App.tsx` or `src/`) go out as an over-the-air update.
+No new APK is needed:
+
+    eas update --channel production --message "what changed"
+
+On the phone: Settings > Check for updates > Restart. (The app also downloads updates by itself
+when it starts, and uses them the next time it is opened.)
+
+**Native changes** need a new APK: adding or upgrading a package with native code, an Expo SDK upgrade,
+or changing the app name, icon, package or permissions in `app.json`. Build and install it like the first time:
+
+    eas build -p android --profile production
+
+When you make a native change, also raise `version` in `app.json` (for example 1.0.0 to 1.1.0).
+Updates only go to installed apps with the same version, so an old APK never gets code it cannot run.
