@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import NetInfo from '@react-native-community/netinfo';
+import * as Updates from 'expo-updates';
 import {
   CATEGORIES,
   CURRENCIES,
@@ -128,6 +129,8 @@ export default function App() {
   const [urlText, setUrlText] = useState('');
   const [tokenText, setTokenText] = useState('');
   const [testMsg, setTestMsg] = useState('');
+  const [updateMsg, setUpdateMsg] = useState('');
+  const [updateBusy, setUpdateBusy] = useState(false);
 
   const entriesRef = useRef<Entry[]>([]);
   const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
@@ -275,6 +278,37 @@ export default function App() {
     setTestMsg('Testing...');
     const r = await testConnection(s);
     setTestMsg(r.message);
+  }
+
+  async function checkForUpdate() {
+    if (!Updates.isEnabled) {
+      setUpdateMsg('Updates only work in the installed app, not in a dev build.');
+      return;
+    }
+    setUpdateBusy(true);
+    setUpdateMsg('Checking...');
+    try {
+      const check = await Updates.checkForUpdateAsync();
+      if (!check.isAvailable) {
+        setUpdateMsg('You have the latest version.');
+        return;
+      }
+      setUpdateMsg('Downloading update...');
+      await Updates.fetchUpdateAsync();
+      setUpdateMsg('Update downloaded.');
+      Alert.alert('Update ready', 'Restart the app now to use the new version? Your entries are kept.', [
+        {
+          text: 'Later',
+          style: 'cancel',
+          onPress: () => setUpdateMsg('Update downloaded. It loads the next time you open the app.'),
+        },
+        { text: 'Restart', onPress: () => Updates.reloadAsync().catch(() => undefined) },
+      ]);
+    } catch (err) {
+      setUpdateMsg(`Could not check for updates. ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUpdateBusy(false);
+    }
   }
 
   async function shareEntries(onlyPending: boolean) {
@@ -525,6 +559,29 @@ export default function App() {
                 <Chip label="Share waiting entries" selected={false} onPress={() => shareEntries(true)} t={t} />
                 <Chip label="Share all entries" selected={false} onPress={() => shareEntries(false)} t={t} />
               </View>
+            </View>
+            <View style={[styles.card, { backgroundColor: t.card, borderColor: t.line }]}>
+              <Text style={{ color: t.text, fontSize: 17, fontWeight: '700' }}>App updates</Text>
+              <Text style={{ color: t.sub, marginTop: 4 }}>
+                {Updates.isEnabled
+                  ? `Version ${Updates.runtimeVersion ?? '?'}, ${
+                      Updates.isEmbeddedLaunch || !Updates.createdAt
+                        ? 'as installed'
+                        : `updated ${toISODate(Updates.createdAt)}`
+                    }`
+                  : 'Dev build (updates off)'}
+              </Text>
+              <View style={[styles.wrap, { marginTop: 12 }]}>
+                <Chip
+                  label={updateBusy ? 'Checking...' : 'Check for updates'}
+                  selected={false}
+                  onPress={() => {
+                    if (!updateBusy) checkForUpdate();
+                  }}
+                  t={t}
+                />
+              </View>
+              {updateMsg ? <Text style={{ color: t.sub, marginTop: 10 }}>{updateMsg}</Text> : null}
             </View>
           </ScrollView>
         )}
