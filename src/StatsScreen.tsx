@@ -8,7 +8,6 @@ import {
   CurrencyMetrics,
   Metrics,
   ago,
-  change,
   fetchMetrics,
   loadCachedMetrics,
   monthLabel,
@@ -18,66 +17,82 @@ import {
 const STALE_MS = 15 * 60 * 1000;
 const TREND_MONTHS = 12;
 
-function changeText(now: number, before: number, beforeLabel: string): { text: string; up: boolean; same: boolean } {
-  const c = change(now, before);
-  if (c.diff === 0) return { text: `same as ${beforeLabel}`, up: false, same: true };
-  return { text: `${c.up ? '+' : '−'}${money(c.diff)} vs ${beforeLabel}`, up: c.up, same: false };
-}
-
 function signed(n: number): string {
   return `${n < 0 ? '−' : ''}${money(Math.abs(n))}`;
+}
+
+function Explain({ text, t }: { text: string; t: Theme }) {
+  return <Caption text={text} t={t} style={{ color: t.faint, fontSize: 13, marginTop: -6, marginBottom: 16 }} />;
+}
+
+// One plain sentence about the balance of a month.
+function balanceSentence(income: number, spent: number, cur: string): string {
+  const left = income - spent;
+  if (income === 0 && spent === 0) return 'Nothing logged yet.';
+  if (left > 0) return `You kept ${money(left)} ${cur} of what came in.`;
+  if (left < 0) return `You spent ${money(-left)} ${cur} more than came in.`;
+  return 'You spent exactly what came in.';
 }
 
 function Overview({ t, data, cur }: { t: Theme; data: CurrencyMetrics; cur: string }) {
   const ms = data.months;
   const now = ms[ms.length - 1];
   const prev = ms[ms.length - 2] ?? { income: 0, spent: 0, month: '', categories: [] };
-  const prevLabel = prev.month ? monthLabel(prev.month, true) : 'last month';
   const left = now.income - now.spent;
-  const lc = changeText(left, prev.income - prev.spent, prevLabel);
-  const ic = changeText(now.income, prev.income, prevLabel);
-  const sc = changeText(now.spent, prev.spent, prevLabel);
-  const tone = (c: typeof lc, goodWhenUp: boolean) => (c.same ? t.sub : c.up === goodWhenUp ? t.good : t.bad);
+  const prevLeft = prev.income - prev.spent;
   return (
     <View>
-      <Caption text={`Left in ${monthLabel(now.month)}`} t={t} />
-      <Text style={[s.big, { color: left < 0 ? t.bad : t.text }]} numberOfLines={1} adjustsFontSizeToFit>
-        {signed(left)}
-        <Text style={{ color: t.sub, fontSize: 18, fontWeight: '400' }}> {cur}</Text>
-      </Text>
-      <Caption text={lc.text} t={t} style={{ color: tone(lc, true) }} />
-
+      <Caption text={`${monthLabel(now.month)} so far`} t={t} />
       <View style={s.pair}>
         <View style={{ flex: 1 }}>
-          <Caption text="Income" t={t} />
+          <Caption text="Came in" t={t} />
           <Text style={[s.mid, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
             {money(now.income)}
           </Text>
-          <Caption text={ic.text} t={t} style={{ color: tone(ic, true), fontSize: 12 }} />
         </View>
         <View style={[s.vline, { backgroundColor: t.line }]} />
         <View style={{ flex: 1 }}>
-          <Caption text="Spent" t={t} />
+          <Caption text="Went out" t={t} />
           <Text style={[s.mid, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
             {money(now.spent)}
           </Text>
-          <Caption text={sc.text} t={t} style={{ color: tone(sc, false), fontSize: 12 }} />
         </View>
       </View>
+      <Text style={[s.sentence, { color: left < 0 ? t.bad : left > 0 ? t.good : t.text }]}>
+        {balanceSentence(now.income, now.spent, cur)}
+      </Text>
+      {prev.month ? (
+        <Caption
+          text={`${monthLabel(prev.month)}: ${money(prev.income)} in, ${money(prev.spent)} out, ${
+            prevLeft >= 0 ? `kept ${money(prevLeft)}` : `${money(-prevLeft)} short`
+          }.`}
+          t={t}
+          style={{ color: t.faint, marginTop: 4 }}
+        />
+      ) : null}
     </View>
   );
 }
 
+// Colors for the split bar: green first, then calm tones that read in light and dark.
+const SLICE_COLORS = ['#3FA428', '#3d8bd4', '#e0a030', '#d0644f', '#9b7bd0'];
+
 function Categories({ t, data, cur }: { t: Theme; data: CurrencyMetrics; cur: string }) {
   const ms = data.months;
   const [index, setIndex] = useState(ms.length - 1);
+  const [showAll, setShowAll] = useState(false);
   const i = Math.min(index, ms.length - 1);
   const m = ms[i];
-  const top = m.categories[0]?.amount ?? 0;
+  const cats = m.categories;
+  const main = cats.slice(0, SLICE_COLORS.length);
+  const restTotal = cats.slice(SLICE_COLORS.length).reduce((a, c) => a + c.amount, 0);
+  const slices = restTotal > 0 ? [...main, { name: 'Everything else', amount: restTotal }] : main;
+  const color = (n: number) => SLICE_COLORS[n] ?? (t.dark ? '#4a524a' : '#c9cfc7');
+  const listed = showAll ? cats : slices;
   return (
     <View>
       <SectionTitle
-        text="Where it went"
+        text="Spending by category"
         t={t}
         right={
           <View style={s.monthPicker}>
@@ -89,125 +104,166 @@ function Categories({ t, data, cur }: { t: Theme; data: CurrencyMetrics; cur: st
           </View>
         }
       />
-      {m.categories.length === 0 && <Caption text={`No spending in ${cur} this month.`} t={t} />}
-      {m.categories.map((c, n) => {
+      <Explain text={`What your ${money(m.spent)} ${cur} of spending in ${monthLabel(m.month)} was for.`} t={t} />
+      {cats.length === 0 && <Caption text={`No spending in ${cur} this month.`} t={t} />}
+      {cats.length > 0 && (
+        <View style={s.split}>
+          {slices.map((c, n) => (
+            <View
+              key={c.name}
+              style={{ flex: c.amount, backgroundColor: color(n), marginRight: n < slices.length - 1 ? 2 : 0 }}
+            />
+          ))}
+        </View>
+      )}
+      {listed.map((c, n) => {
         const pct = m.spent > 0 ? Math.round((c.amount / m.spent) * 100) : 0;
         return (
-          <View key={c.name} style={{ marginBottom: 16 }}>
-            <View style={s.rowBetween}>
-              <Text style={{ color: t.text, flexShrink: 1, fontSize: 15 }}>{c.name}</Text>
-              <Text style={{ color: t.text, fontSize: 15 }}>
-                {money(c.amount)}
-                <Text style={{ color: t.faint }}>  {pct}%</Text>
-              </Text>
+          <View key={c.name} style={[s.rowBetween, { paddingVertical: 7 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}>
+              <View style={[s.dot, { backgroundColor: showAll && n >= SLICE_COLORS.length ? color(99) : color(n) }]} />
+              <Text style={{ color: t.text, fontSize: 15, flexShrink: 1 }}>{c.name}</Text>
             </View>
-            <View style={[s.track, { backgroundColor: t.surface }]}>
-              <View
-                style={[
-                  s.bar,
-                  {
-                    backgroundColor: n === 0 ? t.accent : t.dark ? '#3c463b' : '#c9cfc7',
-                    width: `${top > 0 ? Math.max(2, (c.amount / top) * 100) : 0}%`,
-                  },
-                ]}
-              />
-            </View>
+            <Text style={{ color: t.text, fontSize: 15 }}>
+              {money(c.amount)}
+              <Text style={{ color: t.faint }}>  {pct}%</Text>
+            </Text>
           </View>
         );
       })}
-      {m.categories.length > 0 && (
-        <View style={[s.rowBetween, { marginTop: 2 }]}>
-          <Caption text="Total" t={t} />
-          <Text style={{ color: t.text, fontWeight: '600' }}>
-            {money(m.spent)} {cur}
+      {restTotal > 0 && (
+        <Pressable onPress={() => setShowAll(!showAll)} hitSlop={8} style={{ marginTop: 6 }}>
+          <Text style={{ color: t.accentInk, fontWeight: '600', fontSize: 14 }}>
+            {showAll ? 'Show fewer' : `Show all ${cats.length} categories`}
           </Text>
-        </View>
+        </Pressable>
       )}
+    </View>
+  );
+}
+
+// A simple bar chart; tap a bar to see that month's number.
+function BarChart(props: {
+  t: Theme;
+  months: string[];
+  values: number[];
+  selected: number;
+  onSelect: (n: number) => void;
+  colorFor: (v: number) => string;
+}) {
+  const { t, months, values, selected, onSelect, colorFor } = props;
+  const hasNegative = values.some((v) => v < 0);
+  const maxUp = Math.max(0, ...values);
+  const maxDown = Math.max(0, ...values.map((v) => -v));
+  const span = Math.max(1, maxUp + maxDown);
+  const upShare = hasNegative ? maxUp / span : 1;
+  return (
+    <View>
+      <View style={[s.chart, { height: 130 }]}>
+        {values.map((v, n) => {
+          const on = n === selected;
+          return (
+            <Pressable key={months[n]} onPress={() => onSelect(n)} style={s.chartCol} hitSlop={4}>
+              <View style={{ flex: upShare, width: '100%', alignItems: 'center', justifyContent: 'flex-end' }}>
+                {v > 0 && (
+                  <View
+                    style={[s.upBar, { backgroundColor: colorFor(v), opacity: on ? 1 : 0.35, height: `${(v / (maxUp || 1)) * 100}%` }]}
+                  />
+                )}
+              </View>
+              {hasNegative && <View style={[s.axis, { backgroundColor: t.line }]} />}
+              {hasNegative && (
+                <View style={{ flex: 1 - upShare, width: '100%', alignItems: 'center', justifyContent: 'flex-start' }}>
+                  {v < 0 && (
+                    <View
+                      style={[s.downBar, { backgroundColor: colorFor(v), opacity: on ? 1 : 0.35, height: `${(-v / (maxDown || 1)) * 100}%` }]}
+                    />
+                  )}
+                </View>
+              )}
+            </Pressable>
+          );
+        })}
+      </View>
+      <View style={{ flexDirection: 'row', marginTop: 6 }}>
+        {months.map((m, n) => (
+          <Text
+            key={m}
+            onPress={() => onSelect(n)}
+            style={{
+              flex: 1,
+              textAlign: 'center',
+              fontSize: 10,
+              color: n === selected ? t.text : t.faint,
+              fontWeight: n === selected ? '700' : '400',
+            }}
+          >
+            {monthLabel(m, true).slice(0, 1)}
+          </Text>
+        ))}
+      </View>
     </View>
   );
 }
 
 function Trend({ t, data, cur }: { t: Theme; data: CurrencyMetrics; cur: string }) {
   const ms = data.months.slice(-TREND_MONTHS);
-  const max = Math.max(1, ...ms.map((m) => Math.max(m.income, m.spent)));
+  const months = ms.map((m) => m.month);
+  const [spendSel, setSpendSel] = useState(ms.length - 1);
+  const [netSel, setNetSel] = useState(ms.length - 1);
   const withData = ms.filter((m) => m.income > 0 || m.spent > 0);
   const avgSpent = withData.length ? withData.reduce((a, m) => a + m.spent, 0) / withData.length : 0;
-  const avgIncome = withData.length ? withData.reduce((a, m) => a + m.income, 0) / withData.length : 0;
-  const last = ms.length - 1;
-  const [showTable, setShowTable] = useState(false);
+  const nets = ms.map((m) => Math.round((m.income - m.spent) * 100) / 100);
+  const sp = ms[spendSel];
+  const nt = ms[netSel];
+  const net = nets[netSel];
   return (
     <View>
-      <SectionTitle
-        text="Month by month"
-        t={t}
-        right={
-          <View style={s.legend}>
-            <View style={[s.dot, { backgroundColor: t.accent }]} />
-            <Caption text="In" t={t} style={{ marginRight: 12 }} />
-            <View style={[s.dot, { backgroundColor: t.bad }]} />
-            <Caption text="Out" t={t} />
-          </View>
-        }
-      />
-      {/* Income grows up from the middle line, spending grows down. */}
-      <View style={s.chart}>
-        {ms.map((m, n) => (
-          <View key={m.month} style={[s.chartCol, { opacity: n === last ? 1 : 0.45 }]}>
-            <View style={s.half}>
-              <View style={[s.upBar, { backgroundColor: t.accent, height: `${(m.income / max) * 100}%` }]} />
-            </View>
-            <View style={[s.axis, { backgroundColor: t.line }]} />
-            <View style={[s.half, { justifyContent: 'flex-start' }]}>
-              <View style={[s.downBar, { backgroundColor: t.bad, height: `${(m.spent / max) * 100}%` }]} />
-            </View>
-          </View>
-        ))}
-      </View>
-      <View style={{ flexDirection: 'row' }}>
-        {ms.map((m, n) => (
-          <Text
-            key={m.month}
-            style={{ flex: 1, textAlign: 'center', fontSize: 10, color: n === last ? t.text : t.faint, fontWeight: n === last ? '600' : '400' }}
-          >
-            {monthLabel(m.month, true).slice(0, 3)}
-          </Text>
-        ))}
-      </View>
-      <Caption
-        text={`On average ${money(avgIncome)} in and ${money(avgSpent)} out per month (${cur}).`}
-        t={t}
-        style={{ marginTop: 14 }}
-      />
-      <Pressable onPress={() => setShowTable(!showTable)} hitSlop={8} style={{ marginTop: 12 }}>
-        <Text style={{ color: t.accentInk, fontWeight: '600', fontSize: 14 }}>
-          {showTable ? 'Hide the numbers' : 'Show the numbers'}
+      <View>
+        <SectionTitle text="Spending per month" t={t} />
+        <Explain text={`Everything that went out, per month. Tap a bar for its number.`} t={t} />
+        <Text style={[s.chartValue, { color: t.text }]}>
+          {money(sp.spent)} <Text style={{ color: t.sub, fontSize: 14 }}>{cur} in {monthLabel(sp.month)}</Text>
         </Text>
-      </Pressable>
-      {showTable && (
-        <View style={{ marginTop: 10 }}>
-          <View style={[s.rowBetween, { paddingBottom: 6 }]}>
-            <Text style={{ color: t.faint, fontSize: 12, width: 70 }}>Month</Text>
-            <Text style={{ color: t.faint, fontSize: 12, flex: 1, textAlign: 'right' }}>In</Text>
-            <Text style={{ color: t.faint, fontSize: 12, flex: 1, textAlign: 'right' }}>Out</Text>
-            <Text style={{ color: t.faint, fontSize: 12, flex: 1, textAlign: 'right' }}>Left</Text>
-          </View>
-          {[...ms].reverse().map((m) => {
-            const net = m.income - m.spent;
-            return (
-              <View key={m.month} style={[s.rowBetween, s.trendRow, { borderTopColor: t.line }]}>
-                <Text style={{ color: t.sub, width: 70 }}>
-                  {monthLabel(m.month, true)} {m.month.slice(2, 4)}
-                </Text>
-                <Text style={{ color: t.text, flex: 1, textAlign: 'right' }}>{money(m.income)}</Text>
-                <Text style={{ color: t.text, flex: 1, textAlign: 'right' }}>{money(m.spent)}</Text>
-                <Text style={{ color: net < 0 ? t.bad : t.text, flex: 1, textAlign: 'right', fontWeight: '600' }}>
-                  {signed(net)}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
-      )}
+        <BarChart
+          t={t}
+          months={months}
+          values={ms.map((m) => m.spent)}
+          selected={spendSel}
+          onSelect={setSpendSel}
+          colorFor={() => t.accent}
+        />
+        <Caption text={`Average month: ${money(avgSpent)} ${cur}.`} t={t} style={{ color: t.faint, marginTop: 10 }} />
+      </View>
+
+      <View>
+        <SectionTitle text="Kept or short" t={t} />
+        <Explain text="Income minus spending. Green: you kept money. Red: you spent more than came in." t={t} />
+        <Text style={[s.chartValue, { color: net < 0 ? t.bad : net > 0 ? t.good : t.text }]}>
+          {net >= 0 ? `Kept ${money(net)}` : `${money(-net)} short`}{' '}
+          <Text style={{ color: t.sub, fontSize: 14 }}>
+            {cur} in {monthLabel(nt.month)}
+          </Text>
+        </Text>
+        <Caption
+          text={`${money(nt.income)} came in, ${money(nt.spent)} went out.`}
+          t={t}
+          style={{ color: t.faint, marginBottom: 10 }}
+        />
+        <BarChart
+          t={t}
+          months={months}
+          values={nets}
+          selected={netSel}
+          onSelect={setNetSel}
+          colorFor={(v) => (v < 0 ? t.bad : t.good)}
+        />
+        <Caption
+          text={`${nets.filter((v) => v > 0).length} of ${nets.length} months you kept money.`}
+          t={t}
+          style={{ color: t.faint, marginTop: 10 }}
+        />
+      </View>
     </View>
   );
 }
@@ -225,6 +281,7 @@ function Lending({ t, data, cur }: { t: Theme; data: CurrencyMetrics; cur: strin
   return (
     <View>
       <SectionTitle text="Money owed" t={t} />
+      <Explain text="Open loans from the Lend & Borrow tab." t={t} />
       {nothing && <Caption text={`Nothing open in ${cur}.`} t={t} />}
       {!nothing && (
         <>
@@ -394,7 +451,10 @@ const s = StyleSheet.create({
   pad: { paddingHorizontal: 22, paddingTop: 10, paddingBottom: 28 },
   big: { fontSize: 44, fontWeight: '300', letterSpacing: -1.5, marginTop: 4, marginBottom: 2 },
   mid: { fontSize: 22, fontWeight: '400', letterSpacing: -0.5, marginTop: 4, marginBottom: 2 },
-  pair: { flexDirection: 'row', gap: 18, marginTop: 26 },
+  pair: { flexDirection: 'row', gap: 18, marginTop: 12 },
+  sentence: { fontSize: 17, fontWeight: '500', marginTop: 18 },
+  split: { flexDirection: 'row', height: 14, borderRadius: 7, overflow: 'hidden', marginBottom: 14 },
+  chartValue: { fontSize: 22, fontWeight: '400', letterSpacing: -0.5, marginBottom: 6 },
   vline: { width: StyleSheet.hairlineWidth },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   monthPicker: { flexDirection: 'row', alignItems: 'center', gap: 6 },
