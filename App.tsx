@@ -59,7 +59,7 @@ import {
   money,
   newId,
   parseAmount,
-  recentWhats,
+  suggestWhats,
   shiftDate,
   toCsv,
   toISODate,
@@ -203,7 +203,7 @@ export default function App() {
   const canSave = amount !== null && what.trim().length > 0;
   const pendingEntries = entries.filter((e) => !e.synced).length;
   const pending = pendingEntries + deleted.length;
-  const suggestions = useMemo(() => recentWhats(entries, 8), [entries]);
+  const suggestions = useMemo(() => suggestWhats(entries, what, 5), [entries, what]);
   const todayTotals = useMemo(() => expenseTotals(entries, today), [entries, today]);
   const monthTotals = useMemo(() => expenseTotals(entries, today.slice(0, 7)), [entries, today]);
 
@@ -476,6 +476,7 @@ export default function App() {
                 style={[styles.whatInput, { color: t.text, borderBottomColor: t.line }]}
               />
               {!editingId && suggestions.length > 0 && (
+                // A short, capped list of chips that wraps, so it can't pile up.
                 <View style={[styles.wrap, { marginTop: 12 }]}>
                   {suggestions.map((s) => (
                     <Chip key={s} label={s} selected={false} onPress={() => pickSuggestion(s)} t={t} />

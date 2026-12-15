@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Entry } from './constants';
 import {
-  applyDeleted, applyEdit, applySaved, deleteEntry, expenseTotals, normalizeEntries, lastMatch, money, parseAmount, recentWhats, shiftDate, toCsv, toISODate,
+  applyDeleted, applyEdit, applySaved, deleteEntry, expenseTotals, normalizeEntries, lastMatch, money, parseAmount, recentWhats, shiftDate, suggestWhats, toCsv, toISODate,
 } from './logic';
 import { SCRIPT_OUTDATED, sendEntries, testConnection } from './sync';
 
@@ -46,6 +46,14 @@ const hist = [
   mk({ id: '3', what: 'Fuel', createdAt: '2026-12-03T00:00:00Z' }),
 ];
 assert.deepEqual(recentWhats(hist, 5), ['bread', 'Fuel']);
+{
+  const mk = (what: string, createdAt: string) => ({ what, createdAt }) as any;
+  const many = [mk('Bread', '2026-12-01'), mk('fuel', '2026-12-02'), mk('Fuel', '2026-12-03'), mk('Telesur', '2026-12-04'), mk('bread', '2026-12-05'), mk('Bread', '2026-12-06')];
+  assert.deepEqual(suggestWhats(many, '', 2), ['Bread', 'Fuel']); // most used first, newest spelling
+  assert.deepEqual(suggestWhats(many, 'e', 5), ['Bread', 'Fuel', 'Telesur']);
+  assert.deepEqual(suggestWhats(many, 'tel', 5), ['Telesur']);
+  assert.deepEqual(suggestWhats(many, 'bread', 5), []); // already typed in full
+}
 assert.equal(lastMatch(hist, ' BREAD ')?.paidFrom, 'Mope');
 assert.equal(lastMatch(hist, 'nothing'), undefined);
 

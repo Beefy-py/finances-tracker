@@ -75,6 +75,31 @@ export function recentWhats(entries: Entry[], max: number): string[] {
   return out;
 }
 
+/**
+ * Titles to offer on Add: the most used first (ties: most recent), at most `max`.
+ * While typing, only titles that contain the typed text, and never the exact text itself.
+ */
+export function suggestWhats(entries: Entry[], query: string, max: number): string[] {
+  const q = query.trim().toLowerCase();
+  const stats = new Map<string, { text: string; count: number; last: string }>();
+  for (const e of entries) {
+    const text = e.what.trim();
+    const k = text.toLowerCase();
+    if (!k) continue;
+    const s = stats.get(k);
+    if (!s) stats.set(k, { text, count: 1, last: e.createdAt });
+    else {
+      s.count++;
+      if (e.createdAt > s.last) { s.last = e.createdAt; s.text = text; }
+    }
+  }
+  return [...stats.entries()]
+    .filter(([k]) => !q || (k.includes(q) && k !== q))
+    .sort(([, a], [, b]) => b.count - a.count || (a.last < b.last ? 1 : -1))
+    .slice(0, max)
+    .map(([, s]) => s.text);
+}
+
 function csvCell(v: string | number): string {
   const s = String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
