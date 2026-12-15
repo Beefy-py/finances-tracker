@@ -53,6 +53,7 @@ export interface Entry {
   type: string;
   note: string;
   createdAt: string; // ISO
+  updatedAt: string; // ISO, last change on the phone (same as createdAt until edited)
   synced: boolean;
 }
 

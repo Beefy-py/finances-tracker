@@ -81,17 +81,68 @@ function csvCell(v: string | number): string {
 }
 
 export function toCsv(entries: Entry[]): string {
-  const head = 'id,date,what,amount,currency,paid_from,category,type,note,created_at';
+  const head = 'id,date,what,amount,currency,paid_from,category,type,note,created_at,updated_at';
   const rows = entries.map((e) =>
-    [e.id, e.date, e.what, e.amount, e.currency, e.paidFrom, e.category, e.type, e.note, e.createdAt]
+    [e.id, e.date, e.what, e.amount, e.currency, e.paidFrom, e.category, e.type, e.note, e.createdAt, e.updatedAt]
       .map(csvCell)
       .join(','),
   );
   return [head, ...rows].join('\n');
 }
 
-/** Marks entries as synced when the server says it has them. */
-export function applySaved(entries: Entry[], savedIds: string[]): Entry[] {
+/**
+ * Marks entries as synced when the server says it has them.
+ * With sentVersions (id -> updatedAt that was sent), an entry edited again while the
+ * request was on its way stays unsynced, so the newer version goes next time.
+ */
+export function applySaved(
+  entries: Entry[],
+  savedIds: string[],
+  sentVersions?: Record<string, string>,
+): Entry[] {
   const set = new Set(savedIds);
-  return entries.map((e) => (set.has(e.id) ? { ...e, synced: true } : e));
+  return entries.map((e) => {
+    if (!set.has(e.id)) return e;
+    if (sentVersions && sentVersions[e.id] !== e.updatedAt) return e;
+    return { ...e, synced: true };
+  });
+}
+
+/** Fills in fields that entries saved by older app versions do not have. */
+export function normalizeEntries(entries: Entry[]): Entry[] {
+  return entries.map((e) => (e.updatedAt ? e : { ...e, updatedAt: e.createdAt }));
+}
+
+export type EntryFields = Pick<
+  Entry,
+  'date' | 'what' | 'amount' | 'currency' | 'paidFrom' | 'category' | 'type' | 'note'
+>;
+
+/** Replaces the fields of one entry, keeps its id and createdAt, and queues it to sync again. */
+export function applyEdit(entries: Entry[], id: string, fields: EntryFields, now: Date = new Date()): Entry[] {
+  return entries.map((e) => {
+    if (e.id !== id) return e;
+    // updatedAt must always move forward, or the Sheet would keep the older copy
+    const last = Date.parse(e.updatedAt) || 0;
+    const at = new Date(Math.max(now.getTime(), last + 1)).toISOString();
+    return { ...e, ...fields, updatedAt: at, synced: false };
+  });
+}
+
+/** Removes an entry on the phone and remembers its id so its Google Sheet row goes too. */
+export function deleteEntry(
+  entries: Entry[],
+  deleted: string[],
+  id: string,
+): { entries: Entry[]; deleted: string[] } {
+  return {
+    entries: entries.filter((e) => e.id !== id),
+    deleted: deleted.includes(id) ? deleted : [...deleted, id],
+  };
+}
+
+/** Forgets the deletions the server has confirmed. */
+export function applyDeleted(deleted: string[], confirmed: string[]): string[] {
+  const set = new Set(confirmed);
+  return deleted.filter((id) => !set.has(id));
 }

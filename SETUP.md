@@ -2,7 +2,7 @@
 
 The app saves every entry on your phone first, so it works with no signal.
 When you are online it sends waiting entries to a Google Sheet by itself.
-Entries have an id, so a retry never creates duplicates.
+Entries have an id, so a retry never creates duplicates, and edits and deletes reach the right row.
 
 ## Part 1: the Google Sheet (5 minutes, once)
 
@@ -41,6 +41,9 @@ You should see "Connected". Waiting entries now send by themselves.
 
 Type the amount, type what, tap where it came from (it remembers your last choice), tap Save.
 The category is optional. "More" lets you change the date, the type (Expense, Income, Lent...) and add a note.
+Recent: tap an entry to edit it (Save changes updates the phone and its Inbox row), hold it to delete it
+(it leaves the Inbox tab too). Edits and deletes wait offline like new entries do.
+Rows you already copied into Transactions by hand are not changed.
 If sync ever fails, Settings > Share waiting entries gives you the entries as text.
 
 ## Stats
@@ -58,6 +61,8 @@ Inbox row to leave it out.
 After a change to `google/Code.gs`: open Extensions > Apps Script, paste the new code over the old (keep your
 own secret word), save, then Deploy > Manage deployments > pencil icon > Version: New version > Deploy.
 This keeps the same `/exec` URL, so the app needs no change.
+If the app says "Edits and deletes wait until the Google script is updated", this step is still to do;
+nothing is lost, they wait on the phone until then.
 
 ## Updating the app
 

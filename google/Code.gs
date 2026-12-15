@@ -1,10 +1,15 @@
 
 const SECRET_WORD = 'CHANGE-THIS-SECRET-WORD';
 const SHEET_NAME = 'Inbox';
+// The app reads this. Version 2 updates edited rows and removes deleted ones;
+// with an older script the app keeps edits and deletes waiting on the phone.
+const SCRIPT_VERSION = 2;
 const HEADERS = [
   'id', 'date', 'what', 'amount', 'currency', 'paid_from',
   'category', 'type', 'note', 'created_at', 'received_at',
 ];
+// Column L is the skip marker, typed by hand; this script never writes it.
+const UPDATED_COL = 13;  // column M: when the entry was last changed on the phone
 
 function out_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
@@ -23,6 +28,11 @@ function sheet_() {
     sh.getRange('I:I').setNumberFormat('@');   // notes stay text
     sh.getRange('B:B').setNumberFormat('yyyy-mm-dd');
   }
+  // sheets made by the first version of this script have no updated_at column yet
+  if (sh.getRange(1, UPDATED_COL).getValue() !== 'updated_at') {
+    sh.getRange(1, UPDATED_COL).setValue('updated_at');
+    sh.getRange('M:M').setNumberFormat('@');
+  }
   return sh;
 }
 
@@ -39,7 +49,7 @@ function doGet(e) {
     }
   }
   const sh = sheet_();
-  return out_({ ok: true, rows: Math.max(0, sh.getLastRow() - 1) });
+  return out_({ ok: true, scriptVersion: SCRIPT_VERSION, rows: Math.max(0, sh.getLastRow() - 1) });
 }
 
 // ---------- metrics (read only: nothing in the spreadsheet is changed) ----------
@@ -279,8 +289,22 @@ function buildMetrics_(tabs, tz, now) {
   };
 }
 
-// Receives new entries. Entries that are already in the sheet (same id) are skipped,
-// so a retry after a bad connection never creates duplicates.
+function time_(v) {
+  if (Object.prototype.toString.call(v) === '[object Date]') return v.getTime();
+  const t = new Date(String(v || '')).getTime();
+  return isNaN(t) ? 0 : t;
+}
+
+function entryRow_(en, receivedAt) {
+  return [
+    String(en.id), en.date, en.what, en.amount, en.currency, en.paidFrom,
+    en.category, en.type, en.note, en.createdAt, receivedAt,
+  ];
+}
+
+// Receives new and edited entries, plus the ids of entries deleted on the phone.
+// Everything is matched by entry id, so a retry after a bad connection never creates
+// duplicates, and an older copy of an entry never overwrites a newer one (updated_at decides).
 function doPost(e) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -289,11 +313,18 @@ function doPost(e) {
     if (body.token !== SECRET_WORD) return out_({ ok: false, error: 'Wrong secret word' });
 
     const entries = Array.isArray(body.entries) ? body.entries : [];
+    const deleted = Array.isArray(body.deleted) ? body.deleted.map(String) : [];
     const sh = sheet_();
     const last = sh.getLastRow();
-    const known = {};
+    const rowOf = {};      // id -> sheet row number (0 = added in this request)
+    const updatedOf = {};  // id -> time of the copy in the sheet
     if (last > 1) {
-      sh.getRange(2, 1, last - 1, 1).getValues().forEach(function (r) { known[String(r[0])] = true; });
+      sh.getRange(2, 1, last - 1, UPDATED_COL).getValues().forEach(function (r, i) {
+        const id = String(r[0]);
+        if (!id) return;
+        rowOf[id] = i + 2;
+        updatedOf[id] = time_(r[UPDATED_COL - 1] || r[9]);   // rows from version 1 have only created_at
+      });
     }
 
     const now = new Date();
@@ -303,15 +334,30 @@ function doPost(e) {
       const id = String(en.id || '');
       if (!id) return;
       saved.push(id);
-      if (known[id]) return;
-      known[id] = true;
-      rows.push([
-        id, en.date, en.what, en.amount, en.currency, en.paidFrom,
-        en.category, en.type, en.note, en.createdAt, now,
-      ]);
+      const updatedAt = en.updatedAt || en.createdAt || '';
+      if (rowOf[id] === 0) return;   // twice in one request
+      if (rowOf[id]) {
+        const incoming = time_(updatedAt);
+        if (incoming <= updatedOf[id]) return;   // same or older copy: nothing to change
+        const r = rowOf[id];
+        const receivedAt = sh.getRange(r, 11).getValue() || now;
+        sh.getRange(r, 1, 1, HEADERS.length).setValues([entryRow_(en, receivedAt)]);   // A..K; L untouched
+        sh.getRange(r, UPDATED_COL).setValue(updatedAt);
+        updatedOf[id] = incoming;
+        return;
+      }
+      rowOf[id] = 0;
+      rows.push(entryRow_(en, now).concat(['', updatedAt]));
     });
-    if (rows.length) sh.getRange(last + 1, 1, rows.length, HEADERS.length).setValues(rows);
-    return out_({ ok: true, saved: saved });
+    if (rows.length) sh.getRange(last + 1, 1, rows.length, UPDATED_COL).setValues(rows);
+
+    // Remove deleted entries, bottom row first so the row numbers above stay right.
+    const toRemove = [];
+    deleted.forEach(function (id) { if (rowOf[id]) toRemove.push(rowOf[id]); });
+    toRemove.sort(function (a, b) { return b - a; }).forEach(function (r) { sh.deleteRow(r); });
+
+    // A delete of an id the sheet never had counts as done too, so the app can forget it.
+    return out_({ ok: true, scriptVersion: SCRIPT_VERSION, saved: saved, deleted: deleted });
   } catch (err) {
     return out_({ ok: false, error: String(err) });
   } finally {

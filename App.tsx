@@ -50,7 +50,10 @@ import {
   TYPES,
 } from './src/constants';
 import {
+  applyDeleted,
+  applyEdit,
   applySaved,
+  deleteEntry,
   expenseTotals,
   lastMatch,
   money,
@@ -61,7 +64,7 @@ import {
   toCsv,
   toISODate,
 } from './src/logic';
-import { loadEntries, loadSettings, saveEntries, saveSettings } from './src/storage';
+import { loadDeleted, loadEntries, loadSettings, saveDeleted, saveEntries, saveSettings } from './src/storage';
 import { sendEntries, testConnection } from './src/sync';
 import StatsScreen from './src/StatsScreen';
 import { makeTheme } from './src/theme';
@@ -85,6 +88,8 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>('add');
   const [entries, setEntries] = useState<Entry[]>([]);
+  // ids deleted on the phone whose Sheet rows are still to be removed
+  const [deleted, setDeleted] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState('');
@@ -100,6 +105,8 @@ export default function App() {
   const [note, setNote] = useState('');
   const [date, setDate] = useState(toISODate(new Date()));
   const [openRow, setOpenRow] = useState<'' | 'paid' | 'category' | 'date' | 'type'>('');
+  // set while the Add form holds an existing entry
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // settings form
   const [urlText, setUrlText] = useState('');
@@ -110,6 +117,7 @@ export default function App() {
   const [updateBusy, setUpdateBusy] = useState(false);
 
   const entriesRef = useRef<Entry[]>([]);
+  const deletedRef = useRef<string[]>([]);
   const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
   const syncingRef = useRef(false);
 
@@ -121,29 +129,39 @@ export default function App() {
     saveEntries(next).catch(() => undefined);
   }, []);
 
+  const updateDeleted = useCallback((next: string[]) => {
+    deletedRef.current = next;
+    setDeleted(next);
+    saveDeleted(next).catch(() => undefined);
+  }, []);
+
   const syncNow = useCallback(async () => {
     if (syncingRef.current) return;
     const s = settingsRef.current;
     if (!s.url || !s.token) return;
-    if (!entriesRef.current.some((e) => !e.synced)) return;
+    if (!entriesRef.current.some((e) => !e.synced) && deletedRef.current.length === 0) return;
     syncingRef.current = true;
     setSyncing(true);
-    const res = await sendEntries(entriesRef.current, s);
+    const res = await sendEntries(entriesRef.current, deletedRef.current, s);
     if (res.ok) {
-      updateEntries(applySaved(entriesRef.current, res.savedIds));
-      setSyncError('');
+      // read the refs again: an entry may have been edited or deleted while this was on its way
+      updateEntries(applySaved(entriesRef.current, res.savedIds, res.sentVersions));
+      updateDeleted(applyDeleted(deletedRef.current, res.deletedIds));
+      setSyncError(res.error ?? '');
     } else {
       setSyncError(res.error ?? 'Could not sync');
     }
     syncingRef.current = false;
     setSyncing(false);
-  }, [updateEntries]);
+  }, [updateEntries, updateDeleted]);
 
   // load saved data once
   useEffect(() => {
     (async () => {
-      const [e, s] = await Promise.all([loadEntries(), loadSettings()]);
+      const [e, s, d] = await Promise.all([loadEntries(), loadSettings(), loadDeleted()]);
       entriesRef.current = e;
+      deletedRef.current = d;
+      setDeleted(d);
       settingsRef.current = s;
       setEntries(e);
       setSettings(s);
@@ -183,7 +201,8 @@ export default function App() {
 
   const amount = parseAmount(amountText);
   const canSave = amount !== null && what.trim().length > 0;
-  const pending = entries.filter((e) => !e.synced).length;
+  const pendingEntries = entries.filter((e) => !e.synced).length;
+  const pending = pendingEntries + deleted.length;
   const suggestions = useMemo(() => recentWhats(entries, 8), [entries]);
   const todayTotals = useMemo(() => expenseTotals(entries, today), [entries, today]);
   const monthTotals = useMemo(() => expenseTotals(entries, today.slice(0, 7)), [entries, today]);
@@ -200,44 +219,78 @@ export default function App() {
     }
   }
 
-  function save() {
-    if (amount === null || !what.trim()) return;
-    const entry: Entry = {
-      id: newId(),
-      date,
-      what: what.trim(),
-      amount,
-      currency,
-      paidFrom,
-      category,
-      type,
-      note: note.trim(),
-      createdAt: new Date().toISOString(),
-      synced: false,
-    };
-    updateEntries([entry, ...entriesRef.current]);
-    const s = { ...settingsRef.current, lastPaidFrom: paidFrom };
-    settingsRef.current = s;
-    setSettings(s);
-    saveSettings(s).catch(() => undefined);
+  function clearForm() {
     setAmountText('');
     setWhat('');
     setCategory('');
     setType('Expense');
     setNote('');
     setOpenRow('');
+    if (editingId) {
+      // leaving edit mode: back to what a new entry starts with
+      setDate(toISODate(new Date()));
+      setPaidFrom(settingsRef.current.lastPaidFrom);
+      setCurrency('SRD');
+      setEditingId(null);
+    }
+  }
+
+  function save() {
+    if (amount === null || !what.trim()) return;
+    const fields = { date, what: what.trim(), amount, currency, paidFrom, category, type, note: note.trim() };
+
+    if (editingId) {
+      const exists = entriesRef.current.some((e) => e.id === editingId);
+      if (exists) updateEntries(applyEdit(entriesRef.current, editingId, fields));
+      clearForm();
+      setTab('recent');
+      syncNow();
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const entry: Entry = { id: newId(), ...fields, createdAt: nowIso, updatedAt: nowIso, synced: false };
+    updateEntries([entry, ...entriesRef.current]);
+    const s = { ...settingsRef.current, lastPaidFrom: paidFrom };
+    settingsRef.current = s;
+    setSettings(s);
+    saveSettings(s).catch(() => undefined);
+    clearForm();
     setToast(`Saved: ${entry.what}, ${money(entry.amount)} ${entry.currency}`);
     syncNow();
   }
 
+  function startEdit(e: Entry) {
+    setEditingId(e.id);
+    setAmountText(String(e.amount));
+    setCurrency(e.currency);
+    setWhat(e.what);
+    setPaidFrom(e.paidFrom);
+    setCategory(e.category);
+    setType(e.type);
+    setNote(e.note);
+    setDate(e.date);
+    setOpenRow('');
+    setTab('add');
+  }
+
   function removeEntry(e: Entry) {
-    const extra = e.synced ? '\n\nIt is already in the Google Sheet, so delete it there too.' : '';
+    const extra = settingsRef.current.url ? '\n\nIt is removed from the Google Sheet too.' : '';
     Alert.alert('Delete this entry?', `${e.what}, ${money(e.amount)} ${e.currency}${extra}`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: () => updateEntries(entriesRef.current.filter((x) => x.id !== e.id)),
+        onPress: () => {
+          const next = deleteEntry(entriesRef.current, deletedRef.current, e.id);
+          updateEntries(next.entries);
+          updateDeleted(next.deleted);
+          if (editingId === e.id) {
+            clearForm();
+            setTab('recent');
+          }
+          syncNow();
+        },
       },
     ]);
   }
@@ -340,14 +393,14 @@ export default function App() {
     else days.push({ day: e.date, list: [e] });
   }
 
-  const saveLabel = toast ? toast : canSave ? 'Save' : amount === null ? 'Enter an amount' : 'Say what it was';
+  const saveLabel = toast ? toast : canSave ? (editingId ? 'Save changes' : 'Save') : amount === null ? 'Enter an amount' : 'Say what it was';
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: t.bg }]}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <View style={styles.header}>
         <Text style={[styles.title, { color: t.text }]}>
-          {tab === 'add' ? 'Money' : tab === 'recent' ? 'Recent' : tab === 'stats' ? 'Stats' : 'Settings'}
+          {tab === 'add' ? (editingId ? 'Edit' : 'Money') : tab === 'recent' ? 'Recent' : tab === 'stats' ? 'Stats' : 'Settings'}
         </Text>
         <Pressable onPress={syncNow} hitSlop={10} style={styles.status}>
           <StatusDot color={statusColor} busy={syncing} />
@@ -364,24 +417,42 @@ export default function App() {
         {tab === 'add' && (
           <>
             <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
-              <View style={styles.summary}>
-                <View style={{ flex: 1 }}>
-                  <Caption text="This month" t={t} />
-                  <Text style={[styles.summaryNum, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                    {money(monthTotals.SRD)}
-                    <Text style={{ color: t.sub, fontSize: 14 }}> SRD</Text>
-                  </Text>
-                  {monthTotals.USD > 0 ? <Caption text={`+ ${money(monthTotals.USD)} USD`} t={t} /> : null}
+              {editingId ? (
+                <View style={[styles.rowBetween, styles.editBar]}>
+                  <Caption text="Change anything, then save." t={t} style={{ flex: 1 }} />
+                  <Pressable
+                    hitSlop={10}
+                    onPress={() => {
+                      const e = entriesRef.current.find((x) => x.id === editingId);
+                      if (e) removeEntry(e);
+                    }}
+                  >
+                    <Text style={{ color: t.bad, fontSize: 15, fontWeight: '500' }}>Delete</Text>
+                  </Pressable>
+                  <Pressable hitSlop={10} onPress={clearForm} style={{ marginLeft: 18 }}>
+                    <Text style={{ color: t.accentInk, fontSize: 15, fontWeight: '600' }}>Cancel</Text>
+                  </Pressable>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Caption text="Today" t={t} />
-                  <Text style={[styles.summaryNum, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                    {money(todayTotals.SRD)}
-                    <Text style={{ color: t.sub, fontSize: 14 }}> SRD</Text>
-                  </Text>
-                  {todayTotals.USD > 0 ? <Caption text={`+ ${money(todayTotals.USD)} USD`} t={t} /> : null}
+              ) : (
+                <View style={styles.summary}>
+                  <View style={{ flex: 1 }}>
+                    <Caption text="This month" t={t} />
+                    <Text style={[styles.summaryNum, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                      {money(monthTotals.SRD)}
+                      <Text style={{ color: t.sub, fontSize: 14 }}> SRD</Text>
+                    </Text>
+                    {monthTotals.USD > 0 ? <Caption text={`+ ${money(monthTotals.USD)} USD`} t={t} /> : null}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Caption text="Today" t={t} />
+                    <Text style={[styles.summaryNum, { color: t.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                      {money(todayTotals.SRD)}
+                      <Text style={{ color: t.sub, fontSize: 14 }}> SRD</Text>
+                    </Text>
+                    {todayTotals.USD > 0 ? <Caption text={`+ ${money(todayTotals.USD)} USD`} t={t} /> : null}
+                  </View>
                 </View>
-              </View>
+              )}
               <Divider t={t} />
 
               <View style={[styles.rowBetween, { marginTop: 26 }]}>
@@ -404,7 +475,7 @@ export default function App() {
                 placeholderTextColor={t.faint}
                 style={[styles.whatInput, { color: t.text, borderBottomColor: t.line }]}
               />
-              {suggestions.length > 0 && (
+              {!editingId && suggestions.length > 0 && (
                 <View style={[styles.wrap, { marginTop: 12 }]}>
                   {suggestions.map((s) => (
                     <Chip key={s} label={s} selected={false} onPress={() => pickSuggestion(s)} t={t} />
@@ -546,7 +617,7 @@ export default function App() {
                 <Caption text="Entries you add show up here." t={t} style={{ marginTop: 6 }} />
               </View>
             )}
-            {entries.length > 0 && <Caption text="Hold an entry to delete it." t={t} style={{ color: t.faint }} />}
+            {entries.length > 0 && <Caption text="Tap an entry to edit it, hold to delete it." t={t} style={{ color: t.faint }} />}
             {days.map(({ day, list }) => (
               <View key={day}>
                 <Text style={[styles.dayHead, { color: t.sub }]}>{dateWord(day, today)}</Text>
@@ -555,6 +626,7 @@ export default function App() {
                   return (
                     <Pressable
                       key={e.id}
+                      onPress={() => startEdit(e)}
                       onLongPress={() => removeEntry(e)}
                       style={({ pressed }) => [styles.txRow, { opacity: pressed ? 0.6 : 1 }]}
                     >
@@ -625,7 +697,9 @@ export default function App() {
             <ProgressLine t={t} active={testBusy || syncing} style={{ marginTop: 14 }} />
             {testMsg ? <Caption text={testMsg} t={t} style={{ marginTop: 8 }} /> : null}
             <Caption
-              text={`${pending} waiting · ${entries.length - pending} synced`}
+              text={`${pendingEntries} waiting · ${entries.length - pendingEntries} synced${
+                deleted.length ? ` · ${deleted.length} ${deleted.length === 1 ? 'delete' : 'deletes'} waiting` : ''
+              }`}
               t={t}
               style={{ marginTop: 8, color: pending ? t.warn : t.sub }}
             />
@@ -699,6 +773,7 @@ const styles = StyleSheet.create({
   errorLine: { paddingHorizontal: 22, fontSize: 12, marginBottom: 6 },
   pad: { paddingHorizontal: 22, paddingTop: 8, paddingBottom: 28 },
   summary: { flexDirection: 'row', gap: 16, paddingTop: 6, paddingBottom: 20 },
+  editBar: { paddingTop: 10, paddingBottom: 22 },
   summaryNum: { fontSize: 24, fontWeight: '500', letterSpacing: -0.5, marginTop: 4 },
   row: { flexDirection: 'row', alignItems: 'center' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },

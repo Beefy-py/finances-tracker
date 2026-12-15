@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { Entry } from './constants';
 import {
-  applySaved, expenseTotals, lastMatch, money, parseAmount, recentWhats, shiftDate, toCsv, toISODate,
+  applyDeleted, applyEdit, applySaved, deleteEntry, expenseTotals, normalizeEntries, lastMatch, money, parseAmount, recentWhats, shiftDate, toCsv, toISODate,
 } from './logic';
-import { sendEntries, testConnection } from './sync';
+import { SCRIPT_OUTDATED, sendEntries, testConnection } from './sync';
 
 const mk = (o: Partial<Entry>): Entry => ({
   id: 'x', date: '2026-12-14', what: 'Bread', amount: 10, currency: 'SRD', paidFrom: 'Slingbag (cash)',
-  category: 'Food & groceries', type: 'Expense', note: '', createdAt: '2026-12-14T10:00:00Z', synced: false, ...o,
+  category: 'Food & groceries', type: 'Expense', note: '', createdAt: '2026-12-14T10:00:00Z',
+  updatedAt: '2026-12-14T10:00:00Z', synced: false, ...o,
 });
 
 // amounts
@@ -56,42 +57,88 @@ assert.ok(csv.includes('"Milk, ""big"""'));
 // applySaved
 const after = applySaved([mk({ id: 'a' }), mk({ id: 'b' })], ['b']);
 assert.deepEqual(after.map((e) => e.synced), [false, true]);
+// an entry edited again while the request was on its way stays unsynced
+const raced = applySaved([mk({ id: 'a', updatedAt: '2026-12-14T11:00:00Z' })], ['a'], { a: '2026-12-14T10:00:00Z' });
+assert.equal(raced[0].synced, false);
+
+// entries saved before edits existed get updatedAt = createdAt
+const old = { ...mk({}) } as Partial<Entry>;
+delete old.updatedAt;
+assert.equal(normalizeEntries([old as Entry])[0].updatedAt, '2026-12-14T10:00:00Z');
+
+// editing
+const edited = applyEdit(
+  [mk({ id: 'a', synced: true }), mk({ id: 'b', synced: true })],
+  'a',
+  { date: '2026-12-13', what: 'Milk', amount: 12, currency: 'USD', paidFrom: 'Mope', category: 'Other', type: 'Expense', note: 'x' },
+  new Date('2026-12-15T09:00:00Z'),
+);
+assert.deepEqual(
+  [edited[0].what, edited[0].amount, edited[0].synced, edited[0].updatedAt, edited[0].createdAt, edited[0].id],
+  ['Milk', 12, false, '2026-12-15T09:00:00.000Z', '2026-12-14T10:00:00Z', 'a'],
+);
+assert.equal(edited[1].synced, true);
+// a phone clock behind the last change still moves updatedAt forward
+const behind = applyEdit([mk({ id: 'a' })], 'a', edited[0], new Date('2026-12-01T00:00:00Z'));
+assert.ok(Date.parse(behind[0].updatedAt) > Date.parse('2026-12-14T10:00:00Z'));
+
+// deleting
+const d1 = deleteEntry([mk({ id: 'a' }), mk({ id: 'b' })], [], 'a');
+assert.deepEqual([d1.entries.map((e) => e.id), d1.deleted], [['b'], ['a']]);
+assert.deepEqual(deleteEntry(d1.entries, d1.deleted, 'a').deleted, ['a']);
+assert.deepEqual(applyDeleted(['a', 'b'], ['a']), ['b']);
 
 (async () => {
   const settings = { url: 'https://example.test/exec', token: 'tok', lastPaidFrom: '' };
   // not set up
-  let r = await sendEntries([mk({})], { ...settings, url: '' });
+  let r = await sendEntries([mk({})], [], { ...settings, url: '' });
   assert.equal(r.ok, false);
   // nothing to send does not call the network
   (globalThis as any).fetch = async () => { throw new Error('should not be called'); };
-  r = await sendEntries([mk({ synced: true })], settings);
+  r = await sendEntries([mk({ synced: true })], [], settings);
   assert.equal(r.ok, true);
   // success: only unsynced entries are sent, without the synced flag
   let body: any;
   (globalThis as any).fetch = async (_u: string, init: any) => {
     body = JSON.parse(init.body);
     assert.equal(init.headers['Content-Type'], 'text/plain;charset=utf-8');
-    return { json: async () => ({ ok: true, saved: body.entries.map((e: any) => e.id) }) };
+    return {
+      json: async () => ({ ok: true, scriptVersion: 2, saved: body.entries.map((e: any) => e.id), deleted: body.deleted }),
+    };
   };
-  r = await sendEntries([mk({ id: 'n1' }), mk({ id: 'n2', synced: true })], settings);
+  r = await sendEntries([mk({ id: 'n1' }), mk({ id: 'n2', synced: true })], ['gone'], settings);
   assert.deepEqual(body.entries.map((e: any) => e.id), ['n1']);
   assert.equal('synced' in body.entries[0], false);
   assert.equal(body.token, 'tok');
-  assert.deepEqual(r.savedIds, ['n1']);
+  assert.deepEqual(body.deleted, ['gone']);
+  assert.deepEqual([r.savedIds, r.deletedIds, r.sentVersions], [['n1'], ['gone'], { n1: '2026-12-14T10:00:00Z' }]);
+  // only deletes waiting still syncs
+  r = await sendEntries([mk({ synced: true })], ['gone'], settings);
+  assert.deepEqual([body.entries, r.deletedIds], [[], ['gone']]);
+  // an old script (no scriptVersion): new entries count, edits and deletes keep waiting
+  (globalThis as any).fetch = async (_u: string, init: any) => {
+    body = JSON.parse(init.body);
+    return { json: async () => ({ ok: true, saved: body.entries.map((e: any) => e.id) }) };
+  };
+  r = await sendEntries([mk({ id: 'new' }), mk({ id: 'ed', updatedAt: '2026-12-15T00:00:00Z' })], ['gone'], settings);
+  assert.deepEqual([r.ok, r.savedIds, r.deletedIds, r.error], [true, ['new'], [], SCRIPT_OUTDATED]);
   // bad token
   (globalThis as any).fetch = async () => ({ json: async () => ({ ok: false, error: 'bad token' }) });
-  r = await sendEntries([mk({})], settings);
+  r = await sendEntries([mk({})], [], settings);
   assert.deepEqual([r.ok, r.error], [false, 'bad token']);
   // offline
   (globalThis as any).fetch = async () => { throw new Error('Network request failed'); };
-  r = await sendEntries([mk({})], settings);
+  r = await sendEntries([mk({})], [], settings);
   assert.deepEqual([r.ok, r.error], [false, 'Network request failed']);
   // test connection
   (globalThis as any).fetch = async (u: string) => {
     assert.ok(u.endsWith('?token=tok'));
-    return { json: async () => ({ ok: true, rows: 3 }) };
+    return { json: async () => ({ ok: true, scriptVersion: 2, rows: 3 }) };
   };
-  const tc = await testConnection(settings);
+  let tc = await testConnection(settings);
   assert.equal(tc.ok, true);
+  (globalThis as any).fetch = async () => ({ json: async () => ({ ok: true, rows: 3 }) });
+  tc = await testConnection(settings);
+  assert.equal(tc.ok, false);
   console.log('all tests passed');
 })();

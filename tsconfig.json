@@ -1,5 +1,5 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": { "strict": true },
-  "exclude": ["src/logic.test.ts", "src/metrics.test.ts", "node_modules"]
+  "exclude": ["src/logic.test.ts", "src/metrics.test.ts", "src/sheet.test.ts", "node_modules"]
 }
