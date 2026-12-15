@@ -26,6 +26,19 @@ try {
 } catch {
   Updates = null;
 }
+// Keep the splash screen (green ring) up until saved entries are loaded, so
+// the app opens straight onto the real screen. Wrapped like expo-updates so
+// an older app binary without this native module still runs.
+let SplashScreen: typeof import('expo-splash-screen') | null = null;
+try {
+  SplashScreen = require('expo-splash-screen');
+  SplashScreen?.setOptions({ duration: 300, fade: true });
+  SplashScreen?.preventAutoHideAsync().catch(() => undefined);
+  // never leave it up for long, even if loading gets stuck
+  setTimeout(() => SplashScreen?.hideAsync().catch(() => undefined), 4000);
+} catch {
+  SplashScreen = null;
+}
 import {
   CATEGORIES,
   CURRENCIES,
@@ -138,6 +151,7 @@ export default function App() {
       setTokenText(s.token);
       setPaidFrom(s.lastPaidFrom);
       setLoaded(true);
+      SplashScreen?.hideAsync().catch(() => undefined);
       syncNow();
     })();
   }, [syncNow]);

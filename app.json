@@ -5,9 +5,16 @@
     "version": "1.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
     "android": {
       "package": "com.finances.tracker",
-      "versionCode": 2
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "backgroundImage": "./assets/adaptive-background.png",
+        "backgroundColor": "#3FA428",
+        "monochromeImage": "./assets/adaptive-monochrome.png"
+      }
     },
     "ios": {
       "bundleIdentifier": "com.finances.tracker",
@@ -24,6 +31,21 @@
     },
     "updates": {
       "url": "https://u.expo.dev/4aa40ffd-1ba1-4b70-8828-b6e1d6737b9a"
-    }
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 140,
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#0b0d0b"
+          }
+        }
+      ]
+    ]
   }
 }
