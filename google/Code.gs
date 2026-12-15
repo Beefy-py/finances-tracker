@@ -1,7 +1,3 @@
-// Receives entries from the Kenny Money app and adds them to the "Inbox" sheet.
-// 1. Change SECRET_WORD below to any word you like (the same word goes into the app).
-// 2. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
-// 3. Copy the Web app URL into the app (Settings).
 
 const SECRET_WORD = 'CHANGE-THIS-SECRET-WORD';
 const SHEET_NAME = 'Inbox';
