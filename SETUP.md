@@ -43,6 +43,22 @@ Type the amount, type what, tap where it came from (it remembers your last choic
 The category is optional. "More" lets you change the date, the type (Expense, Income, Lent...) and add a note.
 If sync ever fails, Settings > Share waiting entries gives you the entries as text.
 
+## Stats
+
+The Stats tab reads summaries from the Sheet: this month against last month, spending by category,
+income against spending over the last 12 months, and money still owed (from the Lend & Borrow tab).
+SRD and USD stay separate. The app keeps the last copy, so Stats also works offline.
+
+It counts Expense and Income rows from the Transactions and Inbox tabs. An Inbox row with the same date,
+amount, currency and description as a Transactions row is counted once. Type anything in column L of an
+Inbox row to leave it out.
+
+## Updating the Google script
+
+After a change to `google/Code.gs`: open Extensions > Apps Script, paste the new code over the old (keep your
+own secret word), save, then Deploy > Manage deployments > pencil icon > Version: New version > Deploy.
+This keeps the same `/exec` URL, so the app needs no change.
+
 ## Updating the app
 
 There are two kinds of changes.
