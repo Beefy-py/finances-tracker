@@ -6,7 +6,7 @@
     "start": "cross-env APP_VARIANT=development expo start",
     "android": "cross-env APP_VARIANT=development expo run:android",
     "typecheck": "tsc --noEmit",
-    "test": "tsx src/logic.test.ts"
+    "test": "tsx src/logic.test.ts && tsx src/metrics.test.ts"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
