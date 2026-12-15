@@ -1,0 +1,15 @@
+name: Create Production Builds
+
+# Runs on every push to main. Needs the GitHub repo linked to the Expo project
+# (expo.dev > project > GitHub). Add [eas skip] to a commit message to skip a run.
+on:
+  push:
+    branches: ['main']
+
+jobs:
+  build_android:
+    name: Build Android APK
+    type: build
+    params:
+      platform: android
+      profile: production
