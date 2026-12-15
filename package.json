@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "main": "index.ts",
   "scripts": {
-    "start": "expo start",
-    "android": "expo run:android",
+    "start": "cross-env APP_VARIANT=development expo start",
+    "android": "cross-env APP_VARIANT=development expo run:android",
     "typecheck": "tsc --noEmit",
     "test": "tsx src/logic.test.ts"
   },
@@ -18,6 +18,7 @@
   },
   "devDependencies": {
     "@types/react": "*",
+    "cross-env": "^10.1.0",
     "tsx": "*",
     "typescript": "*"
   },
