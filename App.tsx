@@ -14,6 +14,7 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
+import type { ScrollViewInstance } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import NetInfo from '@react-native-community/netinfo';
 import type * as UpdatesModule from 'expo-updates';
@@ -99,6 +100,7 @@ export default function App() {
   const [amountText, setAmountText] = useState('');
   const [currency, setCurrency] = useState<Currency>('SRD');
   const [what, setWhat] = useState('');
+  const addScroll = useRef<ScrollViewInstance>(null);
   const [paidFrom, setPaidFrom] = useState<string>(DEFAULT_SETTINGS.lastPaidFrom);
   const [category, setCategory] = useState('');
   const [type, setType] = useState<string>('Expense');
@@ -413,10 +415,10 @@ export default function App() {
         </Text>
       ) : null}
 
-      <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.fill} behavior="padding">
         {tab === 'add' && (
           <>
-            <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
+            <ScrollView ref={addScroll} contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
               {editingId ? (
                 <View style={[styles.rowBetween, styles.editBar]}>
                   <Caption text="Change anything, then save." t={t} style={{ flex: 1 }} />
@@ -576,6 +578,8 @@ export default function App() {
                   value={note}
                   onChangeText={setNote}
                   placeholder="Add a note"
+                  // Keep the note above the keyboard while typing.
+                  onFocus={() => setTimeout(() => addScroll.current?.scrollToEnd({ animated: true }), 250)}
                   placeholderTextColor={t.faint}
                   style={[styles.noteInput, { color: t.text }]}
                 />
