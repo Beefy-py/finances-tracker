@@ -16,7 +16,16 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import NetInfo from '@react-native-community/netinfo';
-import * as Updates from 'expo-updates';
+import type * as UpdatesModule from 'expo-updates';
+
+// An app binary built before expo-updates was added has no native module for
+// it, and importing it there throws. Load it lazily so those builds still run.
+let Updates: typeof UpdatesModule | null = null;
+try {
+  Updates = require('expo-updates');
+} catch {
+  Updates = null;
+}
 import {
   CATEGORIES,
   CURRENCIES,
@@ -281,7 +290,7 @@ export default function App() {
   }
 
   async function checkForUpdate() {
-    if (!Updates.isEnabled) {
+    if (!Updates || !Updates.isEnabled) {
       setUpdateMsg('Updates only work in the installed app, not in a dev build.');
       return;
     }
@@ -302,7 +311,7 @@ export default function App() {
           style: 'cancel',
           onPress: () => setUpdateMsg('Update downloaded. It loads the next time you open the app.'),
         },
-        { text: 'Restart', onPress: () => Updates.reloadAsync().catch(() => undefined) },
+        { text: 'Restart', onPress: () => Updates?.reloadAsync().catch(() => undefined) },
       ]);
     } catch (err) {
       setUpdateMsg(`Could not check for updates. ${err instanceof Error ? err.message : String(err)}`);
@@ -563,7 +572,7 @@ export default function App() {
             <View style={[styles.card, { backgroundColor: t.card, borderColor: t.line }]}>
               <Text style={{ color: t.text, fontSize: 17, fontWeight: '700' }}>App updates</Text>
               <Text style={{ color: t.sub, marginTop: 4 }}>
-                {Updates.isEnabled
+                {Updates?.isEnabled
                   ? `Version ${Updates.runtimeVersion ?? '?'}, ${
                       Updates.isEmbeddedLaunch || !Updates.createdAt
                         ? 'as installed'
