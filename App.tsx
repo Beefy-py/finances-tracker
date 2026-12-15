@@ -50,8 +50,9 @@ import {
 } from './src/logic';
 import { loadEntries, loadSettings, saveEntries, saveSettings } from './src/storage';
 import { sendEntries, testConnection } from './src/sync';
+import StatsScreen from './src/StatsScreen';
 
-type Tab = 'add' | 'recent' | 'settings';
+type Tab = 'add' | 'recent' | 'stats' | 'settings';
 
 function makeTheme(dark: boolean) {
   return dark
@@ -523,6 +524,8 @@ export default function App() {
           </ScrollView>
         )}
 
+        {tab === 'stats' && <StatsScreen t={t} settings={settings} pending={pending} />}
+
         {tab === 'settings' && (
           <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
             <View style={[styles.card, { backgroundColor: t.card, borderColor: t.line }]}>
@@ -601,6 +604,7 @@ export default function App() {
           [
             ['add', 'Add'],
             ['recent', 'Recent'],
+            ['stats', 'Stats'],
             ['settings', 'Settings'],
           ] as [Tab, string][]
         ).map(([key, label]) => (
