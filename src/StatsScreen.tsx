@@ -87,7 +87,7 @@ function Categories({ t, data }: { t: Theme; data: CurrencyMetrics }) {
             <Text style={[s.body, { color: t.text }]}>{money(c.amount)}</Text>
           </View>
           <View style={[s.track, { backgroundColor: t.surface }]}>
-            <View style={[s.fill, { backgroundColor: t.text, width: `${(c.amount / top) * 100}%` }]} />
+            <View style={[s.fill, { backgroundColor: t.accent, width: `${(c.amount / top) * 100}%` }]} />
           </View>
         </View>
       ))}
@@ -102,41 +102,50 @@ function Categories({ t, data }: { t: Theme; data: CurrencyMetrics }) {
   );
 }
 
-// Last months as thin bars; tap one to read its number.
+// One chart: per month, what came in (green) next to what went out.
+// Tap a month to read both numbers and whether you kept money or came up short.
 function Trend({ t, data }: { t: Theme; data: CurrencyMetrics }) {
   const ms = data.months.slice(-TREND_MONTHS);
-  const [mode, setMode] = useState<'Spent' | 'Kept'>('Spent');
   const [sel, setSel] = useState(ms.length - 1);
-  const values = ms.map((m) => (mode === 'Spent' ? m.spent : Math.round((m.income - m.spent) * 100) / 100));
-  const max = Math.max(1, ...values.map(Math.abs));
-  const v = values[sel];
+  const max = Math.max(1, ...ms.map((m) => Math.max(m.income, m.spent)));
+  const out = t.dark ? '#5b625a' : '#c3c8c1';
+  const m = ms[sel];
+  const left = Math.round((m.income - m.spent) * 100) / 100;
+  const h = (v: number) => `${v > 0 ? Math.max(2, (v / max) * 100) : 0}%` as const;
   return (
     <Section t={t}>
       <Label
-        text="Months"
+        text="In and out per month"
         t={t}
-        right={<Segmented options={['Spent', 'Kept'] as const} value={mode} onChange={setMode} t={t} style={{ width: 128 }} />}
+        right={
+          <View style={s.legend}>
+            <View style={[s.key, { backgroundColor: t.accent }]} />
+            <Text style={[s.small, { color: t.sub }]}>In</Text>
+            <View style={[s.key, { backgroundColor: out, marginLeft: 12 }]} />
+            <Text style={[s.small, { color: t.sub }]}>Out</Text>
+          </View>
+        }
       />
-      <Text style={[s.mid, { color: mode === 'Kept' && v < 0 ? t.bad : t.text }]}>
-        {mode === 'Kept' && v < 0 ? '−' : ''}
-        {money(Math.abs(v))}
-        <Text style={[s.small, { color: t.faint }]}>  {monthLabel(ms[sel].month)}</Text>
+      <Text style={[s.small, { color: t.sub }]}>{monthLabel(m.month)}</Text>
+      <Text style={[s.mid, { color: t.text }]}>
+        {money(m.income)} <Text style={[s.small, { color: t.faint }]}>in</Text>  {money(m.spent)}{' '}
+        <Text style={[s.small, { color: t.faint }]}>out</Text>
+      </Text>
+      <Text style={[s.small, { color: left < 0 ? t.bad : left > 0 ? t.good : t.sub }]}>
+        {left < 0 ? `${money(-left)} short` : left > 0 ? `Kept ${money(left)}` : 'Even'}
       </Text>
       <View style={s.bars}>
-        {values.map((val, n) => {
+        {ms.map((mo, n) => {
           const on = n === sel;
-          const color = mode === 'Kept' ? (val < 0 ? t.bad : t.good) : t.text;
           return (
-            <Pressable key={ms[n].month} onPress={() => setSel(n)} style={s.barCol} hitSlop={4}>
-              <View style={s.barArea}>
-                <View
-                  style={[
-                    s.bar,
-                    { backgroundColor: color, opacity: on ? 1 : 0.18, height: `${Math.max(2, (Math.abs(val) / max) * 100)}%` },
-                  ]}
-                />
+            <Pressable key={mo.month} onPress={() => setSel(n)} style={s.barCol} hitSlop={4}>
+              <View style={[s.barArea, { opacity: on ? 1 : 0.4 }]}>
+                <View style={[s.bar, { backgroundColor: t.accent, height: h(mo.income) }]} />
+                <View style={[s.bar, { backgroundColor: out, height: h(mo.spent) }]} />
               </View>
-              <Text style={[s.tick, { color: on ? t.text : t.faint }]}>{monthLabel(ms[n].month, true)}</Text>
+              <Text style={[s.tick, { color: on ? t.text : t.faint, fontWeight: on ? '600' : '400' }]}>
+                {monthLabel(mo.month, true)}
+              </Text>
             </Pressable>
           );
         })}
@@ -282,7 +291,7 @@ export default function StatsScreen(props: { t: Theme; settings: Settings; pendi
             <>
               <Overview t={t} data={data} cur={cur} />
               <Categories key={`${cur}-${metrics?.generatedAt}`} t={t} data={data} />
-              <Trend key={`trend-${cur}`} t={t} data={data} />
+              <Trend key={`trend-${cur}-${metrics?.generatedAt}`} t={t} data={data} />
               <Lending t={t} data={data} cur={cur} />
             </>
           )}
@@ -308,12 +317,14 @@ const s = StyleSheet.create({
   picker: { flexDirection: 'row', alignItems: 'center' },
   arrow: { fontSize: 22, paddingHorizontal: 10, lineHeight: 24 },
   catRow: { marginBottom: 14 },
-  track: { height: 3, borderRadius: 2, marginTop: 7, overflow: 'hidden' },
-  fill: { height: 3, borderRadius: 2, opacity: 0.85 },
+  track: { height: 5, borderRadius: 3, marginTop: 7, overflow: 'hidden' },
+  fill: { height: 5, borderRadius: 3 },
   bars: { flexDirection: 'row', height: 120, marginTop: 14, gap: 10 },
   barCol: { flex: 1, alignItems: 'center' },
-  barArea: { flex: 1, width: '100%', justifyContent: 'flex-end', alignItems: 'center' },
-  bar: { width: '55%', maxWidth: 22, borderRadius: 3 },
+  barArea: { flex: 1, width: '100%', flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end', gap: 3 },
+  bar: { width: 9, borderRadius: 3 },
+  legend: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  key: { width: 8, height: 8, borderRadius: 2 },
   tick: { fontSize: 11, marginTop: 6 },
   empty: { alignItems: 'center', paddingTop: 60, paddingHorizontal: 20 },
 });
